@@ -124,5 +124,5 @@ this project (the infra session, or having the unit in hand).
 | `gs105ev2` library (writes) | Implemented, **gated + hardware-unverified** |
 | Security analysis | Done |
 | VLAN plan | Drafted; **waiting on infra answers** |
-| Httpd/CGI handler trace | **Open**; CGI/page table recovered (Round 7); bank-select register identified as SFR `0x96` from code structure, high confidence but not hardware-verified (Round 10, after Round 8's 3 ruled-out candidates and Round 9's datasheet dead end); dispatcher itself still untraced |
+| Httpd/CGI handler trace | **Open**; CGI/page table recovered (Round 7); bank-select register identified as SFR `0x96` from code structure (Round 10); the bank-2 call site itself was searched for and not found in the common+bank-2 image (Round 11) — either in a bank not yet carved, or reached only through a data-driven generic-pointer tag read; dispatcher itself still untraced |
 | Physical teardown / flash dump | **Not started** (device not in hand) |

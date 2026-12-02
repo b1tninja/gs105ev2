@@ -25,8 +25,9 @@ flowchart TD
     R8["Round 8<br/>3 bank-select candidates<br/>ruled out, still not found"]:::deadend
     R9["Round 9<br/>datasheet register address:<br/>not publicly documented"]:::deadend
     R10["Round 10<br/>SFR 0x96 identified as<br/>the bank-select register<br/>(from code structure)"]:::done
+    R11["Round 11<br/>Bank-2 call site searched<br/>for -- not found in this<br/>image, formula refined"]:::open
 
-    R1 --> R2 --> R3 --> R4 --> R5 --> R6 --> R7 --> R8 --> R9 --> R10
+    R1 --> R2 --> R3 --> R4 --> R5 --> R6 --> R7 --> R8 --> R9 --> R10 --> R11
 ```
 
 Green = confirmed finding. Yellow = blocked, resumed later. Red = a lead
@@ -831,6 +832,96 @@ that boot path in full, and finding a real call site for the bank-2 stub
 specifically (there isn't one among 3-31, so bank 2 must be reached some
 other way, possibly load-time-resident rather than called), are the
 natural next steps if the httpd dispatcher trace is picked back up.
+
+## Round 11 — looking for the bank-2 call site: not in this image
+
+Picked up the "natural next step" from Round 10 directly: given SFR `0x96`
+is the bank-select register, *who* writes `0x96 = 2` (or otherwise causes
+bank 2 to become active) before the Round 7 CGI table at `CODE:c9ba` or its
+handlers run? Re-used the same `common_bank2.bin` image (re-imported fresh
+into the shared Ghidra instance, which had been reused for an unrelated
+vxdiag/J2534 reversing session in the meantime).
+
+**First, a correction to the far-pointer helper's encoding.** Round 10
+described the four generic far-pointer helpers (`0x108d`-`0x10e9`) as
+writing "the bank number" from `R3` into `0x96`. Reading the actual
+instructions precisely:
+
+```
+CODE:108d: PUSH 0x96
+CODE:108f: MOV A,R3
+CODE:1090: DEC A
+CODE:1091: ANL A,#0x3f
+CODE:1093: MOV 0x96,A
+```
+
+So the value written is `(R3 - 1) & 0x3F`, not `R3` itself — the generic
+pointer's memory-type tag byte (`R3`, Keil C51's usual convention: `0x80 +
+bank` for code-banked constants) is decremented and masked before landing
+in `0x96`. This matters for identifying a bank-2 access by its tag byte:
+`R3 = 3` resolves to bank 2 (`(3-1)&0x3f = 2`), not `R3 = 2` (which
+resolves to bank 1). An earlier read of one literal generic-pointer setup
+in this image, `CODE:f243: MOV R3,#0x2` (followed by `R2=0`, `R1=0`,
+`LCALL 0x2534`), initially looked like a hardcoded bank-2 constant pointer
+— applying the real formula, it's actually bank 1, not bank 2. Flagging
+this explicitly so the misreading doesn't get carried into a later round.
+
+**Swept for every immediate `MOV R3,#imm` that *does* resolve to bank 2**
+(`imm` such that `(imm-1)&0x3f == 2`, i.e. `imm = 0x03, 0x43, 0x83, 0xc3`)
+across the whole disassembled image: zero matches. So no literal,
+compile-time-constant generic-pointer read targets bank 2 anywhere in
+common or bank 2 itself.
+
+**Swept for literal `LCALL`/`LJMP` whose target address falls in
+`0x8000`-`0xffff`** (the banked window) — i.e., direct cross-bank calls
+that don't go through the 29-entry stub table at all, just a bare `LCALL`
+straight into the window, relying on whatever bank is already mapped.
+Found 46 of these, all originating from common (`0x0000`-`0x7fff`), e.g.:
+
+```
+CODE:3258: LCALL 0x9534
+CODE:325b: LCALL 0x9d41
+CODE:325e: LCALL 0xa568
+CODE:3261: LCALL 0xb6be
+CODE:3264: LJMP  0xc634
+CODE:70f1: LJMP  0x8247
+CODE:756d: LJMP  0x8700
+CODE:7ddf: LJMP  0x8ee6
+...
+```
+
+None of these are immediately preceded by a write to `0x96` — they assume
+whatever bank is already active is the right one. That's consistent with
+a calling convention where bank selection happens *once*, higher up the
+call chain (at the dispatcher, or at the per-bank stub that got us here),
+and everything downstream in that call tree just does ordinary same-bank
+calls without re-checking.
+
+**Looked for a caller of any of this** — the CGI table (`CODE:c9ba`), the
+first of the 46 bare cross-bank call targets (`CODE:3258`, which sits in
+common and itself calls into the banked window), and the handful of
+distinct call targets repeated above (`0xf8c4`, `0xecea`, `0xbd97`,
+`0x8f20`...). `get_xrefs_to` found **no references to any of them**
+anywhere in the currently-disassembled common+bank-2 image. Ghidra's xref
+table is only as complete as what's been disassembled (no full
+auto-analysis pass has run successfully on this synthetic image — see
+Round 10's `reanalyze` failure, still unresolved), so this is a real
+negative result only for the ~portion of the image that's been walked by
+hand so far, not a proof that no caller exists in this image at all.
+
+**Conclusion.** The bank-2 selection mechanism and its call site are not
+visible anywhere in the common+bank-2 carve. Either (a) the caller is in a
+third bank not loaded in any image built so far, consistent with Round
+10's note that call sites for bank-specific stubs live wherever their
+target bank is used, or (b) it's reached through a fully data-driven path
+(a generic-pointer tag byte read out of a table entry at runtime, e.g. a
+field inside the Round 7 CGI table itself) rather than any static
+instruction operand Ghidra can resolve without emulation or a full
+function-level analysis pass. Carving and loading additional banks (3
+onward, matching the 29-entry stub table) to search *their* code for a
+`MOV 0x96,#0x2`-style literal, or getting `reanalyze`/full auto-analysis
+working so Ghidra's own call-graph covers the whole image, are the two
+concrete next steps — neither attempted this round.
 
 ## Reproducing this
 
