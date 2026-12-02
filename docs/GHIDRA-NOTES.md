@@ -33,8 +33,9 @@ flowchart TD
     R16["Round 16<br/>Bank 1: UART manufacturing console --<br/>and Round 15's thunks are bank-context-<br/>generic, not UPnP-specific"]:::open
     R17["Round 17<br/>Bank 4: real produce_burn.cgi page,<br/>matched to Round 7's table -- but still<br/>no dispatcher across 7 images"]:::open
     R18["Round 18<br/>Bank 6: a boot_init_sequence calling<br/>a keyword-matcher cluster -- first thing<br/>that looks like the top of the call tree"]:::done
+    R19["Round 19<br/>Bank 7: real sal_*_config_restore<br/>function names -- factory-reset subsystem<br/>list, confirms sal_upnp by firmware's own naming"]:::done
 
-    R1 --> R2 --> R3 --> R4 --> R5 --> R6 --> R7 --> R8 --> R9 --> R10 --> R11 --> R12 --> R13 --> R14 --> R15 --> R16 --> R17 --> R18
+    R1 --> R2 --> R3 --> R4 --> R5 --> R6 --> R7 --> R8 --> R9 --> R10 --> R11 --> R12 --> R13 --> R14 --> R15 --> R16 --> R17 --> R18 --> R19
 ```
 
 Green = confirmed finding. Yellow = blocked, resumed later. Red = a lead
@@ -56,7 +57,8 @@ flowchart TD
     B4["Bank 4<br/>produce_burn.cgi HTML template<br/>(factory MAC burn-in page)<br/>matched to bank2's table (Round 17)"]
     B5["Bank 5<br/>UPnP IGD device-description<br/>XML template (Round 14-15)"]
     B6["Bank 6<br/>14,168-byte zero gap, then a<br/>case-insensitive keyword-matcher<br/>cluster called from boot_init_sequence<br/>(Round 18)"]
-    B7["Banks 7-31<br/>not yet carved"]
+    B7["Bank 7<br/>sal_*_config_restore debug-string table --<br/>real internal function names for every<br/>subsystem incl. sal_upnp (Round 19)"]
+    B8["Banks 8-31<br/>not yet carved"]
 
     COMMON -. "SFR 0x96 selects which<br/>32 KiB bank maps to 0x8000-0xffff" .-> B0
     COMMON -.-> B1
@@ -66,6 +68,7 @@ flowchart TD
     COMMON -.-> B5
     COMMON -.-> B6
     COMMON -.-> B7
+    COMMON -.-> B8
 ```
 
 No static call site has been found, from any loaded image, into any of
@@ -1369,6 +1372,68 @@ different find from every previous round's leaf-level content: it's the
 first thing that *looks like* the top of the call tree rather than a
 dead end, and it gives the keyword-matcher cluster a plausible, coherent
 purpose (boot-time config parsing) instead of leaving it as an orphan.
+
+## Round 19 — carved bank 7: a Rosetta stone of real internal function names
+
+Carved `common + bank 7` (file offset `0x40000`-`0x47fff`), imported as
+`common_bank7.bin`, disassembled both halves. Unlike bank 6, this one is
+densely packed — only 473 zero bytes and 612 `0xff` bytes out of the whole
+32 KiB window, no gap worth naming.
+
+**Found a long table of literal, human-readable internal function names**
+(`CODE:8800` onward, labeled `sal_debug_strings_table`) — almost certainly
+embedded debug/trace strings (the Keil idiom of a function printing its
+own name on entry), not UI text:
+
+```
+sal_sys_config_restore()
+sal_mirror_config_restore()
+sal_qos_config_restore()
+sal_vlan_config_restore()
+sal_trunk_config_restore()
+sal_rate_config_restore()
+sal_port_config_restore()
+sal_loop_config_restore()
+sal_eee_restore()
+sal_igmp_restore()
+sal_ipauth_config_restore()
+sal_language_select_config_restore()
+sal_upnp_config_restore()
+sal_green_restore()
+```
+
+Alongside them: `SalFlshInit()`, `SalFlshCopyFlshToCache()`,
+`SalFlshInit() failed!!!`, and a genuine firmware-migration trace message
+— `"update the flash configuration head from 4 bytes to 64 bytes..."` —
+plus a cluster of VLAN-specific error strings (`"Invalid S-VLAN ID"`,
+`"VLAN entry is exist"`, `"Jumbo frame size not supported"`, `"Failed to
+get/set port isolation"`). Also found: the plain build-identity strings
+`V1.6.0.25` and `GS105Ev2` / `"GS105Ev2 - 5-Port Gigabit Ethernet Smart
+..."`.
+
+**Why this matters more than a single page or table.** This is the first
+time this investigation has recovered *real, firmware-authored names* for
+internal subsystems rather than inferring purpose from structure alone.
+`sal_` is evidently this SDK's prefix for its hardware/system abstraction
+layer, and the `_config_restore` family reads as the actual factory-reset
+sequence — one function per configurable feature, almost certainly called
+in order from whatever ultimately backs the Round 7 CGI table's
+`factory_default.cgi` endpoint. It also directly confirms, from the
+firmware's own naming rather than inference, that `sal_upnp_config_restore`
+is a real, named subsystem — strengthening (though still not proving
+reachability of) Round 14-15's UPnP finding, and that `sal_language_select`
+is a real feature nobody has otherwise documented for this project (no
+language-selection mention anywhere else in these docs).
+
+**Same dispatcher result as every round since 11.** `get_xrefs_to` on the
+string table's start and on the (probably tail-corrupted, per the usual
+Ghidra-disassembles-through-string-data issue) function immediately
+preceding it found no callers. Found the same bank-context-generic
+fixed-offset thunk entries from Round 15/16 pointing into parts of this
+string region too (`CODE:09fd`-`0a15`), reconfirming that mechanism is
+reused here exactly as elsewhere. The actual orchestrating "run every
+`sal_*_config_restore`" routine, and whatever calls *it*, remains
+unlocated — this round adds names, not wiring.
 
 ## Reproducing this
 

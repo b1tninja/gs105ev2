@@ -107,6 +107,16 @@ this project (the infra session, or having the unit in hand).
   `boot_init_sequence` itself, but it's the first find in this whole
   investigation that looks like the top of the call tree rather than a
   dead end.
+- **Real internal function names recovered, firmware-authored** (Round 19,
+  bank 7): a debug-string table names the factory-reset subsystem directly
+  — `sal_sys_config_restore`, `sal_vlan_config_restore`,
+  `sal_qos_config_restore`, `sal_port_config_restore`,
+  `sal_igmp_restore`, `sal_upnp_config_restore`,
+  `sal_language_select_config_restore`, and others — confirming, from the
+  firmware's own naming rather than structural inference, that UPnP is a
+  real named subsystem, and surfacing a previously undocumented
+  language-selection feature. Same unresolved dispatcher problem as
+  everything else: no caller found for the orchestrating restore sequence.
 
 ## 3. Management protocol & library — [`NSDP-PROTOCOL.md`](NSDP-PROTOCOL.md), [`LIBRARY.md`](LIBRARY.md), [`WEBUI-AUTH.md`](WEBUI-AUTH.md)
 
