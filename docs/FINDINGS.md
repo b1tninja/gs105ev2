@@ -78,6 +78,16 @@ this project (the infra session, or having the unit in hand).
   the dispatcher), but wiring the cross-bank call graph is a large further
   effort with little practical payoff (the device isn't present and the
   management goals are met).
+- **New, previously-undocumented protocol surface: UPnP.** Bank 5 contains a
+  complete UPnP root-device description XML template (`<deviceType>urn:
+  schemas-upnp-org:device:InternetGatewayDevice:1</deviceType>`,
+  manufacturer `NETGEAR`, `%s`-templated model/serial fields, `UDN`,
+  `presentationURL`, `upnp:rootdevice`) — the switch apparently advertises
+  itself over SSDP/UPnP in addition to NSDP and the web UI. Not traced to a
+  live caller; could be dead code like Round 13's bank-3 table, or a real,
+  unauthenticated third network-facing protocol not covered anywhere else
+  in this project's security analysis. See "Round 14" in
+  [`GHIDRA-NOTES.md`](GHIDRA-NOTES.md).
 
 ## 3. Management protocol & library — [`NSDP-PROTOCOL.md`](NSDP-PROTOCOL.md), [`LIBRARY.md`](LIBRARY.md), [`WEBUI-AUTH.md`](WEBUI-AUTH.md)
 

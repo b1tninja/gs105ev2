@@ -28,8 +28,9 @@ flowchart TD
     R11["Round 11<br/>Bank-2 call site searched<br/>for -- not found in this<br/>image, formula refined"]:::open
     R12["Round 12<br/>Bank 3 carved + named by hand<br/>found a zero-region anomaly<br/>and a Set-Cookie string"]:::open
     R13["Round 13<br/>Zero regions explained:<br/>stable linker padding for<br/>dead/excluded code, both FW builds"]:::done
+    R14["Round 14<br/>Bank 5 carved: no Set-Cookie,<br/>but a UPnP IGD device-description<br/>XML template -- new protocol surface"]:::open
 
-    R1 --> R2 --> R3 --> R4 --> R5 --> R6 --> R7 --> R8 --> R9 --> R10 --> R11 --> R12 --> R13
+    R1 --> R2 --> R3 --> R4 --> R5 --> R6 --> R7 --> R8 --> R9 --> R10 --> R11 --> R12 --> R13 --> R14
 ```
 
 Green = confirmed finding. Yellow = blocked, resumed later. Red = a lead
@@ -1037,6 +1038,70 @@ build (not available), or the ability to single-step real hardware at
 these addresses (device not connected, consistent with the rest of this
 project's hardware-unverified status). Short of that, this is as far as
 static analysis of the two available firmware images can take it.
+
+## Round 14 — carved bank 5: no Set-Cookie, but a UPnP device-description template
+
+Carved `common + bank 5` (file offset `0x30000`-`0x37fff`) the same way as
+banks 2 and 3, imported as `common_bank5.bin`, disassembled both halves.
+Picked bank 5 specifically because Round 12's (likely-dead) bank-3 dispatch
+table built its generic far pointers with tag `0x86`, which resolves to
+bank 5 under the Round 11 formula (`(0x86-1)&0x3f = 5`) — if that table's
+`Set-Cookie`-adjacent code was ever live, bank 5 is where it would have
+called into.
+
+**No `Set-Cookie` or `Cookie` string anywhere in bank 5** (`search_byte_patterns`
+over the full `0x8000`-`0xffff` window, both as literal ASCII). Ghidra's own
+string finder also came up empty (same `list_strings` 80%-printable
+heuristic miss as bank 3 — these templates sit among code bytes, not in a
+clean string table), so a manual byte-pattern sweep was necessary.
+
+**What's actually there is a complete UPnP root-device description XML
+template**, found by sweeping for HTTP/UPnP keyword fragments and then
+reading the surrounding bytes directly (`CODE:8100` onward):
+
+```
+/%s\r\nConnection: close\r\n\0
+Content-Type: text/xml; charset="utf-8"\0
+<?xml version="1.0"?>\0
+<root xmlns="urn:schemas-upnp-org:device-1-0" configId="%lu">\0
+<specVersion><major>1</major><minor>1</minor></specVersion>\0
+<device><deviceType>urn:schemas-upnp-org:device:InternetGatewayDevice:1</deviceType>\0
+<friendlyName>%s-%02bX%02bX%02bX</friendlyName>\0
+<manufacturer>NETGEAR</manufacturer>\0
+<manufacturerURL>http://www.netgear.com</manufacturerURL>\0
+<modelDescription>NETGEAR Switch</modelDescription>\0
+<modelName>%s</modelName>\0
+<modelNumber>%s</modelNumber>\0
+<modelURL>http://www.netgear.com/business/products/switches/</modelURL>\0
+<serialNumber>%s</serialNumber>\0
+...
+<UDN>uuid:...</UDN>
+<presentationURL>...
+upnp:rootdevice
+```
+
+Labeled the template's start as `upnp_igd_description_xml_template` at
+`CODE:8100` in `common_bank5.bin`. `%s`/`%lu`/`%02bX`-style format
+specifiers throughout confirm this is filled in at runtime (model name,
+serial number, MAC-derived friendly name, a `configId`) before being
+served — almost certainly the response to an SSDP/UPnP device-description
+`GET`, advertising the switch as an `InternetGatewayDevice` to Windows
+Network/UPnP control points. This is a previously-undocumented protocol
+surface for this project: everything so far (`LIBRARY.md`, `NSDP-
+PROTOCOL.md`, `FINDINGS.md`) covers NSDP and the web UI, neither of which
+mentions UPnP/SSDP. No `SSDP`, `NOTIFY`, `M-SEARCH`, `SCPDURL`,
+`controlURL`, or `eventSubURL` strings were found in this bank, so the
+SSDP discovery handler and any service-control documents (if present at
+all) live elsewhere.
+
+**Not traced further this round**: whether this template is actually
+reachable from live code (the same "no caller found" caveat as every other
+address checked so far applies — not investigated here) or just another
+compiled-in, possibly-dead artifact like Round 13's bank-3 table. Worth
+flagging to the user as new attack surface regardless: if the UPnP
+responder is live, it's a third unauthenticated network-facing protocol
+(after NSDP and the web UI) that none of `SECURITY-ANALYSIS.md`'s trust-
+boundary diagram currently accounts for.
 
 ## Reproducing this
 
