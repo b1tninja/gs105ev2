@@ -310,6 +310,10 @@ Ordered cheapest and least invasive first. Nothing here has been attempted.
 - Which of {SPI flash, EEPROM, both} is populated, and the flash part and size.
 - How the 8051's code banking maps the 64 KiB code region and the data region
   beyond it into 16 KB of on-chip code memory plus 48 KB of data memory.
+  **Partially answered:** [`GHIDRA-NOTES.md`](GHIDRA-NOTES.md) Round 10
+  identifies SFR `0x96` as the bank-select register from the firmware's own
+  compiler-generated code structure (high confidence, not hardware- or
+  datasheet-verified) — still open is confirming it against the real chip.
 - Whether any UART or debug port is wired out.
 - 2K (datasheet) vs 8K (retailer) MAC-table size, and 2 MB packet buffer.
 

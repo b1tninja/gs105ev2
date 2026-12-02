@@ -13,7 +13,7 @@ every config *write* remain unverified against hardware.
 ```mermaid
 flowchart TD
     DEV["1. Device & silicon<br/>RTL8367N + on-die 8051 -- CONFIRMED"]
-    FW["2. Firmware<br/>container + bank layout -- CONFIRMED<br/>CGI table recovered, dispatcher -- OPEN"]
+    FW["2. Firmware<br/>container + bank layout -- CONFIRMED<br/>CGI table + bank-select SFR found<br/>dispatcher itself -- OPEN"]
     PROTO["3. Protocol & library<br/>NSDP reimplemented, unit-tested<br/>reads safe, writes gated+unverified"]
     SEC["4. Security posture<br/>known CVEs patched by 1.6.0.25<br/>mgmt-plane design weak by nature"]
     VLAN["5. VLAN isolation plan<br/>drafted -- blocked on infra answers"]
@@ -124,5 +124,5 @@ this project (the infra session, or having the unit in hand).
 | `gs105ev2` library (writes) | Implemented, **gated + hardware-unverified** |
 | Security analysis | Done |
 | VLAN plan | Drafted; **waiting on infra answers** |
-| Httpd/CGI handler trace | **Open**; CGI/page table recovered (Round 7); bank-select write still not found, 3 candidates ruled out (Round 8); datasheet register address confirmed not publicly documented (Round 9) |
+| Httpd/CGI handler trace | **Open**; CGI/page table recovered (Round 7); bank-select register identified as SFR `0x96` from code structure, high confidence but not hardware-verified (Round 10, after Round 8's 3 ruled-out candidates and Round 9's datasheet dead end); dispatcher itself still untraced |
 | Physical teardown / flash dump | **Not started** (device not in hand) |

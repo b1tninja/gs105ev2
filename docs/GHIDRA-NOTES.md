@@ -24,14 +24,16 @@ flowchart TD
     R7["Round 7<br/>CGI/page table recovered<br/>34+ endpoints"]:::done
     R8["Round 8<br/>3 bank-select candidates<br/>ruled out, still not found"]:::deadend
     R9["Round 9<br/>datasheet register address:<br/>not publicly documented"]:::deadend
+    R10["Round 10<br/>SFR 0x96 identified as<br/>the bank-select register<br/>(from code structure)"]:::done
 
-    R1 --> R2 --> R3 --> R4 --> R5 --> R6 --> R7 --> R8 --> R9
+    R1 --> R2 --> R3 --> R4 --> R5 --> R6 --> R7 --> R8 --> R9 --> R10
 ```
 
 Green = confirmed finding. Yellow = blocked, resumed later. Red = a lead
-investigated and ruled out (useful, but not the answer). The still-open
-thread running through Rounds 4, 8 and 9 is the **bank-select write**: see
-those sections, and [`FINDINGS.md`](FINDINGS.md) for the one-line status.
+investigated and ruled out (useful, but not the answer). The thread
+running through Rounds 4, 8 and 9 — the **bank-select write** — is
+resolved as of Round 10: see those sections, and
+[`FINDINGS.md`](FINDINGS.md) for the one-line status.
 
 ## Setup
 
@@ -475,15 +477,20 @@ traced** — this is a data finding, not a call-graph one.
 ```mermaid
 flowchart LR
     REQ["Incoming HTTP request<br/>e.g. GET /device_reboot.cgi"] -.->|"untraced"| DISP["httpd request dispatcher<br/>(location unknown)"]
-    DISP -.->|"untraced"| SELECT["bank-select write<br/>(Rounds 4, 8, 9 -- not found)"]
-    SELECT -.->|"would map bank N in"| WINDOW["0x8000-0xFFFF window"]
+    DISP -.->|"untraced"| SELECT["SFR 0x96 write<br/>mechanism identified, Round 10<br/>(call site into bank 2 not found)"]
+    SELECT -.->|"would map bank N in<br/>-- inferred, not hardware-verified"| WINDOW["0x8000-0xFFFF window"]
     DISP --> TABLE["CGI/page table<br/>CODE:c9ba, bank 2<br/>34+ endpoints -- CONFIRMED, Round 7"]
     TABLE --> HANDLER["per-endpoint handler code<br/>(which bank, not located)"]
 ```
 
 Solid arrows are confirmed by reading firmware bytes; dashed arrows are the
-plausible shape of the mechanism, not yet observed. The table is real and
-complete-looking; everything that would *use* it end to end is still open.
+plausible shape of the mechanism, not yet observed or not independently
+verified. Round 10 identified *how* the compiler expects a bank switch to
+happen (`MOV 0x96,#N` through one of 29 stubs, or a computed version for
+far-pointer reads) from the code structure alone — strong evidence, not a
+hardware read-back or a datasheet confirmation. Which code calls into
+bank 2 specifically, and where the httpd dispatcher itself lives, are
+still open.
 
 ### A real common-region ↔ bank-2 link (narrower than "the" bank switch)
 
@@ -705,6 +712,125 @@ either a `JMP @A+DPTR` site found by other means (full linear disassembly of
 a bank Ghidra hasn't seen the dispatch code of yet, rather than more
 byte-pattern guessing) or access to Realtek's non-public 8051 firmware SDK,
 not further open-source/datasheet search.
+
+## Round 10 — found it: SFR `0x96` is the bank-select register
+
+Took Round 9's own suggestion literally: full linear disassembly of the
+*whole* common region (`CODE:0000`-`CODE:7ffe`, re-carved fresh from the
+firmware zip into a new `common_bank2.bin` image, same method as every
+round since 6), then two exhaustive sweeps over it rather than more
+byte-pattern guessing.
+
+**Sweep 1 — every `JMP @A+DPTR` in common, verified at the instruction
+level.** A raw `73` byte search returns hundreds of hits (it's a common
+byte value inside immediates and string data), so each candidate address
+was checked against Ghidra's actual instruction listing via an inline
+script (`getInstructionAt(addr)`) rather than trusted as a byte match.
+Common contains exactly **9** real `JMP @A+DPTR` instructions. All nine
+are ordinary compiler-generated 4-5-way `switch` jump tables (`CJNE
+A,#0x4` / `JNC` range checks, `RL A` to scale by word size, a `MOV
+DPTR,#imm16` to a small table, then the jump) with every target landing
+back inside common (`<0x8000`). This is the computed-jump lead Round 9
+named as one of two ways forward — **checked exhaustively and ruled
+out**: none of them cross into the banked window, so none of them is the
+bank switch.
+
+**Sweep 2 — every `MOV direct,#imm` writing into SFR space (`0x80`-`0xff`),
+filtered against the classic 8051 core's ~21 real SFRs** (`P0`-`P3`, `SP`,
+`DPL`/`DPH`, `PCON`, `TCON`/`TMOD`, `TL0`/`TL1`/`TH0`/`TH1`, `SCON`/`SBUF`,
+`IE`/`IP`, `PSW`, `ACC`, `B` — the only addresses in that range a plain
+8051 core defines; everything else in `0x80`-`0xff` is vendor-implemented).
+62 SFR-range writes total, 56 to non-standard addresses — a cluster
+around `0x90`-`0x9e` and `0xb0`-`0xba`, consistent with a vendor register
+block. One address in that cluster stood out immediately:
+
+```
+CODE:0100: MOV 0xbb,0x96      ; save
+CODE:0103: MOV 0x96,#0x3      ; set bank = 3
+CODE:0106: ACALL 0x025c       ; call the shared trampoline
+CODE:0108: MOV 0x96,0xbb      ; restore
+CODE:010b: RET
+CODE:010c: MOV 0xbb,0x96      ; (identical stub, bank = 4)
+CODE:010f: MOV 0x96,#0x4
+CODE:0112: ACALL 0x025c
+...                            ; repeats for bank = 5, 6, 7, ..., 0x1f (31)
+CODE:025c: CLR A
+CODE:025d: JMP @A+DPTR        ; (the shared trampoline; A=0, so this is "jump to DPTR")
+```
+
+This is **29 near-identical 12-byte stubs**, `CODE:0100`-`CODE:025b`, one
+per bank number 3 through 31 (0x1f), each: save the current bank value,
+write the literal bank number into `0x96`, `ACALL` a one-instruction
+shared trampoline that jumps to whatever address is already in `DPTR`,
+then (on return) restore the old bank value. This is the textbook shape
+of **Keil C51's auto-generated inter-bank call glue**: the caller loads
+`DPTR` with the target function's address and calls the stub matching
+that function's *link-time-assigned bank*; the stub switches the bank,
+jumps to the (now-mapped) target via the shared `CLR A; JMP @A+DPTR`
+trampoline, and the target's own eventual `RET` pops the return address
+the `ACALL` pushed, landing back at the `MOV 0x96,0xbb` restore.
+
+A second, independent idiom confirms the same register. At
+`CODE:108d`-`CODE:10e9`, four back-to-back routines (clearly the compiler's
+far-pointer byte/word/3-byte/4-byte dereference helpers) all share this
+shape:
+
+```
+CODE:108d: PUSH 0x96           ; save
+CODE:108f: MOV A,R3            ; R3 = the generic pointer's bank/tag byte
+CODE:1090: DEC A
+CODE:1091: ANL A,#0x3f         ; mask to 6 bits -- up to 64 banks addressable
+CODE:1093: MOV 0x96,A          ; set bank = (computed, not a compile-time constant)
+CODE:1095: MOV DPL,R1
+CODE:1097: MOV DPH,R2          ; DPTR = the pointer's 16-bit offset
+CODE:1099: CLR A
+CODE:109a: MOVC A,@A+DPTR      ; read one byte from (now-banked) code memory
+CODE:109b: POP 0x96            ; restore
+CODE:109d: RET
+```
+
+(the next three routines at `0x109e`, `0x10b4`, `0x10ce` are the same
+preamble/postamble around two, three, and four sequential `MOVC`s — word,
+3-byte, and 4-byte far-pointer reads). This is the generic case: wherever
+code in this firmware dereferences a pointer tagged as living in a
+specific bank — for instance, an entry in the Round 7 CGI/page table, if
+any of its fields are themselves far pointers — it goes through one of
+*these* four helpers with the bank number computed at runtime, not
+hardcoded.
+
+**Conclusion [inferred from code structure, not hardware-verified or
+datasheet-sourced].** SFR `0x96` is, with high confidence, the
+code-bank-select register: writing a value `0`-`31` (at least; the
+far-pointer helper masks to 6 bits, so up to 64 is architecturally
+possible) to direct address `0x96` selects which 32 KiB flash bank is
+mapped into the 8051's `0x8000`-`0xffff` logical window. The confidence
+comes from two independent, textbook compiler-generated idioms converging
+on the same address, both of which only make sense if `0x96` changes what
+is mapped at `0x8000`-`0xffff` before the following `MOVC`/`JMP @A+DPTR`
+executes — but nothing here is an actual observation of the window's
+contents changing (no hardware, no datasheet confirmation of this address;
+see Round 9). If this resolves the blocker named since Round 4 and chased
+through Rounds 5, 6, 8 and 9, it also explains why no byte-pattern or
+literal far-call/jump search ever found it (Round 8's leads, and Round
+9's own datasheet chase): the mechanism is a plain `MOV direct,#data`/`MOV
+direct,A` to an undocumented SFR, which looks identical to dozens of other
+ordinary register writes unless you already know `0x96` is special — it
+only stood out once cross-checked against the *full* list of what a
+stock 8051 core defines there.
+
+**What's still open.** No literal `LCALL`/`ACALL`/`LJMP` targeting any of
+the 29 stubs (`0x0100`-`0x0250`) was found anywhere in this common+bank-2
+image — the call sites that use them must live in banks not loaded here
+(each stub is specific to one bank number, and a call site only needs the
+stub for whichever bank its target lives in). Bank 2 itself is not one of
+the 29 numbered banks (they start at 3), and the very first boot
+instruction to touch `0x96` (`CODE:002b: MOV 0x96,#0x3`, followed by a
+plain `LJMP`, not through the `0x025c` trampoline) looks like a one-off
+default-bank-at-reset rather than a use of this general mechanism — reading
+that boot path in full, and finding a real call site for the bank-2 stub
+specifically (there isn't one among 3-31, so bank 2 must be reached some
+other way, possibly load-time-resident rather than called), are the
+natural next steps if the httpd dispatcher trace is picked back up.
 
 ## Reproducing this
 

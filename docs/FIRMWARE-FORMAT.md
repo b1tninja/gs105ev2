@@ -142,8 +142,9 @@ flowchart TB
 ```
 
 The bank-select mechanism itself — the SFR/port write that decides which
-bank lands in the `0x8000-0xFFFF` window — is still unresolved; see
-[`GHIDRA-NOTES.md`](GHIDRA-NOTES.md) Rounds 4-9.
+bank lands in the `0x8000-0xFFFF` window — was identified in Round 10 as
+SFR `0x96` (high confidence from code structure, not hardware-verified);
+see [`GHIDRA-NOTES.md`](GHIDRA-NOTES.md) Rounds 4-10.
 
 ## Software stack (from embedded strings)
 
