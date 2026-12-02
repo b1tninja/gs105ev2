@@ -27,8 +27,9 @@ flowchart TD
     R10["Round 10<br/>SFR 0x96 identified as<br/>the bank-select register<br/>(from code structure)"]:::done
     R11["Round 11<br/>Bank-2 call site searched<br/>for -- not found in this<br/>image, formula refined"]:::open
     R12["Round 12<br/>Bank 3 carved + named by hand<br/>found a zero-region anomaly<br/>and a Set-Cookie string"]:::open
+    R13["Round 13<br/>Zero regions explained:<br/>stable linker padding for<br/>dead/excluded code, both FW builds"]:::done
 
-    R1 --> R2 --> R3 --> R4 --> R5 --> R6 --> R7 --> R8 --> R9 --> R10 --> R11 --> R12
+    R1 --> R2 --> R3 --> R4 --> R5 --> R6 --> R7 --> R8 --> R9 --> R10 --> R11 --> R12 --> R13
 ```
 
 Green = confirmed finding. Yellow = blocked, resumed later. Red = a lead
@@ -973,6 +974,69 @@ this project's "common is always identical" assumption hasn't accounted
 for. Nothing here should be read as resolving — or even narrowing — the
 Round 11 bank-2 call-site question; it's an independent discovery made
 while carving bank 3 for that purpose.
+
+## Round 13 — why 0x2684 and 0x29a0 are zero
+
+Picked the anomaly back up directly: a full zero-byte-run scan of the whole
+common region (`CODE:0000`-`0x7fff`) in `common_bank3.bin` turns up five
+gaps of 64+ bytes, not one:
+
+```
+0x227e - 0x22be (len  65)
+0x2351 - 0x2ffd (len 3245)   <- covers both 0x2684 and 0x29a0
+0x3d1e - 0x3ffd (len  736)
+0x59e2 - 0x5a41 (len   96)
+0x5a5b - 0x5b5a (len  256)
+```
+
+So the Round 12 anomaly is one instance of a recurring pattern: common has
+several sizeable, deliberately zero-filled (not `0xff` — real erased/
+unwritten NOR flash reads `0xff`, so this is written, not absent) gaps of
+*different* sizes scattered through otherwise fully packed code. That
+shape — several differently-sized gaps, each zero rather than erased — is
+the signature of linker padding for code that didn't make it into this
+particular build (an excluded module, a `#ifdef`'d-out feature, a
+debug/manufacturing-test hook), not of a hardware overlay window the
+project's bank model is missing.
+
+**Cross-checked against firmware 1.6.0.4** (the other version in
+`downloads/firmware/`, 817,708-byte stripped payload vs. 1.6.0.25's
+682,856 — a very different overall size). Both `0x2684` and `0x29a0` are
+*also* entirely zero at the same addresses in 1.6.0.4. Two firmware
+releases nearly 135 KB apart in total size, built at different times,
+landing on byte-identical zero content at these addresses, is strong
+evidence this is stable linker layout, not leftover/overlay content that
+happened to be absent in the two samples checked.
+
+**Confirmed the real startup code's actual address.** The decompile
+Round 12 attributed to a bogus merged "`FUN_CODE_29a0`" — `IE=0; EA=1;
+T2CON=0x34; SCON=0x50; ...` (a UART/Timer2 init) — really starts at
+`CODE:2ffe`, the first non-zero byte after the big gap, confirmed by a
+direct memory read (`e4 f5 a8 d2 af 75 c8 34 75 98 50 ...` = `CLR A; MOV
+IE,A; SETB EA; MOV T2CON,#0x34; MOV SCON,#0x50; ...`). `FUN_CODE_29a0` as
+a Ghidra function object is simply wrong and shouldn't be trusted; the
+real function is at `0x2ffe`.
+
+**No caller found for the bank-3 dispatch table itself.** `get_xrefs_to`
+on `CODE:8000` (the start of the repeated 10-entry table from Round 12)
+returns nothing, same result as every other address checked in this
+image. Combined with the zero-call-target finding, the simplest
+explanation covering everything observed: this whole 10-entry table and
+the handful of thin bank-3 wrapper functions around it (`0x9534`,
+`0xb6be`, `0xf8c4`, `0x8560`, ...) are **dead code in both firmware
+builds checked** — compiled in, never called, and their one real action
+(tail-calling through `0x2684`/`0x29a0`) would crash into a NOP-sled if
+ever reached, which is consistent with code nobody has exercised rather
+than code anybody has verified works. The `Set-Cookie` string living
+inside this same dead region (Round 12) is therefore probably a leftover
+from a disabled or unfinished header-generation path, not evidence of how
+the live web UI actually sets cookies today.
+
+**What would actually settle this:** a linker map/`.M51` file for this
+build (not available), or the ability to single-step real hardware at
+these addresses (device not connected, consistent with the rest of this
+project's hardware-unverified status). Short of that, this is as far as
+static analysis of the two available firmware images can take it.
 
 ## Reproducing this
 
