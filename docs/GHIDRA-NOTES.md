@@ -29,8 +29,9 @@ flowchart TD
     R12["Round 12<br/>Bank 3 carved + named by hand<br/>found a zero-region anomaly<br/>and a Set-Cookie string"]:::open
     R13["Round 13<br/>Zero regions explained:<br/>stable linker padding for<br/>dead/excluded code, both FW builds"]:::done
     R14["Round 14<br/>Bank 5 carved: no Set-Cookie,<br/>but a UPnP IGD device-description<br/>XML template -- new protocol surface"]:::open
+    R15["Round 15<br/>UPnP template wired to real<br/>plumbing, but no call site found<br/>across 5 images -- same open question<br/>as the httpd dispatcher"]:::open
 
-    R1 --> R2 --> R3 --> R4 --> R5 --> R6 --> R7 --> R8 --> R9 --> R10 --> R11 --> R12 --> R13 --> R14
+    R1 --> R2 --> R3 --> R4 --> R5 --> R6 --> R7 --> R8 --> R9 --> R10 --> R11 --> R12 --> R13 --> R14 --> R15
 ```
 
 Green = confirmed finding. Yellow = blocked, resumed later. Red = a lead
@@ -1102,6 +1103,55 @@ flagging to the user as new attack surface regardless: if the UPnP
 responder is live, it's a third unauthenticated network-facing protocol
 (after NSDP and the web UI) that none of `SECURITY-ANALYSIS.md`'s trust-
 boundary diagram currently accounts for.
+
+## Round 15 — tracing the UPnP template: wired to real plumbing, but no call site found anywhere
+
+Picked up exactly where Round 14 left off. First found what *does* reference
+the template directly: a sweep of common for `MOV DPTR,#imm` where `imm`
+falls inside the template's address range (`0x8080`-`0x8500`) turned up 14
+hits, all in common (`CODE:09c1`, `09c7`, `09cd`, `09d3`, `09d9`, `09df`,
+`09e5`, `09eb`, `0d57`, `0e3b`, `0ea1`, `0ea7`, `0fe5`, ...). `CODE:0ea7:
+MOV DPTR,#0x8100` is the template's exact start address.
+
+**These are entries in a much bigger table, not isolated references.**
+Each one is a uniform 6-byte thunk — `MOV DPTR,#<fixed string address>;
+LJMP 0x113c` — and the table runs to well over 100 entries (139 separate
+`LJMP 0x113c` instructions counted across common, each one a different
+thunk; sampled ~30 of them, spanning common's own 0x7xxx addresses as well
+as every carved bank's 0x8xxx-0xfxxx range, so this is the shared
+fixed-string mechanism for the *whole* firmware, not something UPnP-
+specific). `0x113c` ("`MOV R2,A; SJMP 0x118b`") lands in a genuine, sane
+function at `0x1180` — renamed `copy_fixed_string_fragment` — a
+length-counted byte-copy loop from the generic pointer the thunk set up
+into a destination buffer supplied by whoever got here. Structurally this
+is exactly a Keil-compiled `print_fixed_string(id)`-style big switch: solid,
+working plumbing, nothing like Round 13's dead bank-3 table (whose call
+targets were themselves zero-filled — these are not).
+
+**No static call site into any of it, anywhere checked.** Queried
+`getReferenceCountTo` directly (not just the MCP's `get_xrefs_to`, in case
+of a tooling gap) for every sampled thunk entry address, across
+`common_bank0.bin`, `common_bank2.bin`, `common_bank3.bin`, and
+`common_bank5.bin` — all zero. Carved and loaded **bank 0** and **bank 1**
+new this round specifically to widen the search (every other candidate
+"main application bank" not yet checked). Also looked for a computed-jump
+entry into the table itself — the uniform 6-byte stride between entries
+means a caller could reach any entry by computing `base + 6*id` rather than
+a literal operand, which would explain the zero static xrefs — but a
+search for `MOV DPTR,#<table base>` (the signature such a computed-jump
+caller would need) found nothing either.
+
+**Conclusion.** The UPnP template is real, intact, and wired to working
+infrastructure — it is not a disabled or broken feature the way Round 13's
+bank-3 table was. But its entry point has the identical shape as this
+project's still-unsolved httpd/CGI dispatcher problem (Round 7, Round 11):
+reachable only through some runtime-computed address (most likely an index
+or pointer read out of a table, the same way the CGI/page table is
+presumably read) that static disassembly across five carved images hasn't
+turned up. **Not dead, not confirmed live** — settling it needs either the
+same cross-bank call-graph effort the project has already decided isn't
+worth it for the CGI dispatcher (see `FINDINGS.md` §2), or real hardware to
+observe an actual UPnP discovery exchange on the wire.
 
 ## Reproducing this
 

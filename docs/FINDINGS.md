@@ -83,10 +83,14 @@ this project (the infra session, or having the unit in hand).
   schemas-upnp-org:device:InternetGatewayDevice:1</deviceType>`,
   manufacturer `NETGEAR`, `%s`-templated model/serial fields, `UDN`,
   `presentationURL`, `upnp:rootdevice`) — the switch apparently advertises
-  itself over SSDP/UPnP in addition to NSDP and the web UI. Not traced to a
-  live caller; could be dead code like Round 13's bank-3 table, or a real,
-  unauthenticated third network-facing protocol not covered anywhere else
-  in this project's security analysis. See "Round 14" in
+  itself over SSDP/UPnP in addition to NSDP and the web UI. Traced one step
+  further (Round 15): it's wired to a real, working shared string-copy
+  mechanism used firmware-wide (not dead the way Round 13's bank-3 table
+  was), but no static call site into that mechanism was found across five
+  carved bank images — the same open "where's the dispatcher" problem as
+  the CGI table (Round 7, Round 11), not resolved. Still unconfirmed
+  whether it's actually reachable on real hardware. See "Round 14"/"Round
+  15" in
   [`GHIDRA-NOTES.md`](GHIDRA-NOTES.md).
 
 ## 3. Management protocol & library — [`NSDP-PROTOCOL.md`](NSDP-PROTOCOL.md), [`LIBRARY.md`](LIBRARY.md), [`WEBUI-AUTH.md`](WEBUI-AUTH.md)
