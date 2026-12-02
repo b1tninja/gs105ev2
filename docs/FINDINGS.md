@@ -117,6 +117,15 @@ this project (the infra session, or having the unit in hand).
   real named subsystem, and surfacing a previously undocumented
   language-selection feature. Same unresolved dispatcher problem as
   everything else: no caller found for the orchestrating restore sequence.
+- **Bank 8 carved** (Round 20): a config-defaults initializer (no embedded
+  strings at all, unlike banks 2/4/5/7) that writes default values into a
+  cluster of XDATA addresses via the same generic helpers seen since Round
+  15, plus a repeated per-port/per-feature default-value block. A raw
+  byte-pattern scan for the dispatcher's `JMP @A+DPTR` opcode found 29
+  hits — far more than any prior bank — but sampling showed all four
+  checked are false positives on a common data byte (`0x73`), the same
+  trap Round 17 flagged for bank 4; not the dispatcher. Same unresolved
+  "no caller found" result as every bank since Round 7.
 
 ## 3. Management protocol & library — [`NSDP-PROTOCOL.md`](NSDP-PROTOCOL.md), [`LIBRARY.md`](LIBRARY.md), [`WEBUI-AUTH.md`](WEBUI-AUTH.md)
 

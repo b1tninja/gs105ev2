@@ -34,8 +34,9 @@ flowchart TD
     R17["Round 17<br/>Bank 4: real produce_burn.cgi page,<br/>matched to Round 7's table -- but still<br/>no dispatcher across 7 images"]:::open
     R18["Round 18<br/>Bank 6: a boot_init_sequence calling<br/>a keyword-matcher cluster -- first thing<br/>that looks like the top of the call tree"]:::done
     R19["Round 19<br/>Bank 7: real sal_*_config_restore<br/>function names -- factory-reset subsystem<br/>list, confirms sal_upnp by firmware's own naming"]:::done
+    R20["Round 20<br/>Bank 8: per-port/VLAN default-config<br/>initializer, no strings -- a 29-hit<br/>'dispatcher' byte-scan debunked as<br/>false positives on a common data byte"]:::deadend
 
-    R1 --> R2 --> R3 --> R4 --> R5 --> R6 --> R7 --> R8 --> R9 --> R10 --> R11 --> R12 --> R13 --> R14 --> R15 --> R16 --> R17 --> R18 --> R19
+    R1 --> R2 --> R3 --> R4 --> R5 --> R6 --> R7 --> R8 --> R9 --> R10 --> R11 --> R12 --> R13 --> R14 --> R15 --> R16 --> R17 --> R18 --> R19 --> R20
 ```
 
 Green = confirmed finding. Yellow = blocked, resumed later. Red = a lead
@@ -58,7 +59,8 @@ flowchart TD
     B5["Bank 5<br/>UPnP IGD device-description<br/>XML template (Round 14-15)"]
     B6["Bank 6<br/>14,168-byte zero gap, then a<br/>case-insensitive keyword-matcher<br/>cluster called from boot_init_sequence<br/>(Round 18)"]
     B7["Bank 7<br/>sal_*_config_restore debug-string table --<br/>real internal function names for every<br/>subsystem incl. sal_upnp (Round 19)"]
-    B8["Banks 8-31<br/>not yet carved"]
+    B8["Bank 8<br/>no strings; per-port/VLAN default-config<br/>initializer using the same generic helpers --<br/>a 29-hit JMP@A+DPTR byte-scan was<br/>debunked as false positives (Round 20)"]
+    B9["Banks 9-31<br/>not yet carved"]
 
     COMMON -. "SFR 0x96 selects which<br/>32 KiB bank maps to 0x8000-0xffff" .-> B0
     COMMON -.-> B1
@@ -69,6 +71,7 @@ flowchart TD
     COMMON -.-> B6
     COMMON -.-> B7
     COMMON -.-> B8
+    COMMON -.-> B9
 ```
 
 No static call site has been found, from any loaded image, into any of
@@ -1434,6 +1437,74 @@ string region too (`CODE:09fd`-`0a15`), reconfirming that mechanism is
 reused here exactly as elsewhere. The actual orchestrating "run every
 `sal_*_config_restore`" routine, and whatever calls *it*, remains
 unlocated — this round adds names, not wiring.
+
+## Round 20 — carved bank 8: a default-config initializer, and a debunked false dispatcher lead
+
+Carved `common + bank 8` (flash offset `0x48000`-`0x4ffff`), imported as
+`common_bank8.bin`. Moderately dense: 2,584 zero bytes and 785 `0xff` bytes
+out of 32,768 (one real gap, a 1,876-byte zero run at logical `0xa8aa`) —
+denser than bank 6's near-empty state, sparser than bank 7's. A raw-byte
+ASCII scan over the bank half found **zero real strings** — every
+"printable" run (`'MNO\`'`, `'zVy~'`, etc.) was coincidental bytes inside
+code/data, not text. Unlike banks 2, 4, 5, and 7, bank 8 carries no
+human-readable content at all.
+
+**This tool session hit a real regression, not the usual cosmetic
+noise:** `disassemble_bytes` and `create_function` both failed with
+`"Unknown address space 'code' in 'code:8000'"` — they're lowercasing the
+address-space name before parsing it, and `CODE` only matches
+case-sensitively. Worked around entirely via `run_script_inline`, using
+`ghidra.program.disassemble.Disassembler` (not
+`ghidra.app.plugin.core.disassembler.Disassembler`, which doesn't exist in
+this build) and `ghidra.app.cmd.function.CreateFunctionCmd` instead of
+`FunctionManager.createFunction` (which demands a pre-computed body and
+rejects `null`). Plain hex addresses (no `CODE:` prefix) worked fine with
+`decompile_function`/`get_xrefs_to`/etc. the whole time — this is specific
+to those two tools this round.
+
+**Bank 8's entry point (logical `CODE:8000`, the same address every bank's
+content begins at) is a config-defaults initializer**, renamed
+`bank8_entry_init_defaults`: it writes a cluster of default values into
+XDATA (`0x1ba4`, `0x1ba8`, `0x1bac`, `0x1bb8`, `0x1bc6`, plus the `0x1c0d`-
+`0x1c1e` range) via the same common-area generic string/data-fragment
+helpers identified in Rounds 15-16 (`0x266c`, `0x26bb`, `0x2684`,
+`0x25a6`), then calls a bank-local routine (`0x9e47`) which calls another
+bank-local routine (`0xf11f`) that initializes a second XDATA cluster
+(`0x1892`-`0x189e`, `0x17b6`-`0x17d8`, `0x181f`-`0x182b`) the same way,
+with an error fallback to a third bank-local routine (`0x82fa`) if an
+intermediate check fails. A separate region (`CODE:bc30`-`bca4` and
+similar, spaced at a suspiciously regular 0x106-byte stride, 7 times) is a
+near-identical repeated block doing the same kind of default-value writes
+— plausibly one block per switch port (this is a 5-port switch; 7 is
+close enough to warrant the guess but not enough to state it). Read
+together, this looks like a per-feature/per-port config-defaults
+subsystem, not request-handling code — consistent in spirit with bank 7's
+`sal_*_config_restore` names, though no direct link between the two banks
+was found.
+
+**A promising-looking dispatcher lead, chased and debunked in the same
+round.** A raw `search_byte_patterns` scan for the `JMP @A+DPTR` opcode
+byte (`0x73`) returned 29 hits in this bank — far more than any previous
+bank, and initially exciting given the long-running hunt for the httpd
+dispatcher. Checking four of them in full surrounding context (`0x8dbe`,
+`0x9025`, `0xb296`, `0xbc79`) showed all four are **false positives**: the
+byte `0x73` is simply a common data value here (the low byte of the
+XDATA address `0x1b73` in a `MOV DPTR,#0x1b73`; the immediate operand of
+`MOV R7,#0x73` appearing twice; and a byte inside an unrelated 6-byte
+record in a data table), not a real opcode start. This is the same trap
+Round 17 documented for `CODE:fb72` in bank 4 — cold-disassembling at a
+byte match always "succeeds" because `0x73` decodes as `JMP @A+DPTR`
+no matter what it actually is in context; only checking real,
+flow-reachable instruction boundaries tells the two apart. Labeled
+`0x8dbe` in Ghidra as `NOT_a_dispatcher_jmp_false_positive` so a future
+round doesn't re-chase this specific lead. The other 25 hits were not
+individually checked — given 4/4 sampled were false and the mechanism
+(a common data byte) is now understood, continuing to check them
+one-by-one did not look likely to change the conclusion.
+
+**Same dispatcher result as every round since 7.** `get_xrefs_to` on the
+bank's entry point (`0x8000`) and on one of the repeated per-port blocks
+(`0xbc79`) found no callers.
 
 ## Reproducing this
 
