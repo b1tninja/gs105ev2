@@ -32,8 +32,9 @@ flowchart TD
     R15["Round 15<br/>UPnP template wired to real<br/>plumbing, but no call site found<br/>across 5 images -- same open question<br/>as the httpd dispatcher"]:::open
     R16["Round 16<br/>Bank 1: UART manufacturing console --<br/>and Round 15's thunks are bank-context-<br/>generic, not UPnP-specific"]:::open
     R17["Round 17<br/>Bank 4: real produce_burn.cgi page,<br/>matched to Round 7's table -- but still<br/>no dispatcher across 7 images"]:::open
+    R18["Round 18<br/>Bank 6: a boot_init_sequence calling<br/>a keyword-matcher cluster -- first thing<br/>that looks like the top of the call tree"]:::done
 
-    R1 --> R2 --> R3 --> R4 --> R5 --> R6 --> R7 --> R8 --> R9 --> R10 --> R11 --> R12 --> R13 --> R14 --> R15 --> R16 --> R17
+    R1 --> R2 --> R3 --> R4 --> R5 --> R6 --> R7 --> R8 --> R9 --> R10 --> R11 --> R12 --> R13 --> R14 --> R15 --> R16 --> R17 --> R18
 ```
 
 Green = confirmed finding. Yellow = blocked, resumed later. Red = a lead
@@ -41,6 +42,37 @@ investigated and ruled out (useful, but not the answer). The thread
 running through Rounds 4, 8 and 9 — the **bank-select write** — is
 resolved as of Round 10: see those sections, and
 [`FINDINGS.md`](FINDINGS.md) for the one-line status.
+
+## Bank map (what's been carved so far)
+
+```mermaid
+flowchart TD
+    COMMON["COMMON -- 0x0000-0x7fff<br/>always mapped<br/>bank_select_trampoline (0x025c)<br/>bank_read_far_* helpers (0x108d-0x10e9)<br/>copy_fixed_string_fragment (0x1180)<br/>139+ entry fixed-offset print table<br/>boot_init_sequence (0x5400)"]
+
+    B0["Bank 0 -- richest content<br/>1217 fns, 63 own switch tables<br/>likely the 'main application' bank<br/>(not characterized in depth)"]
+    B1["Bank 1<br/>UART manufacturing/recovery console<br/>IP/GW/MAC/Mask entry prompts<br/>(Round 16)"]
+    B2["Bank 2<br/>Web UI CGI/page table, 34+ endpoints<br/>CODE:c9ba (Round 7)"]
+    B3["Bank 3<br/>10-entry dispatch table, dead --<br/>calls a stable zero-padding gap<br/>in common (Rounds 12-13)"]
+    B4["Bank 4<br/>produce_burn.cgi HTML template<br/>(factory MAC burn-in page)<br/>matched to bank2's table (Round 17)"]
+    B5["Bank 5<br/>UPnP IGD device-description<br/>XML template (Round 14-15)"]
+    B6["Bank 6<br/>14,168-byte zero gap, then a<br/>case-insensitive keyword-matcher<br/>cluster called from boot_init_sequence<br/>(Round 18)"]
+    B7["Banks 7-31<br/>not yet carved"]
+
+    COMMON -. "SFR 0x96 selects which<br/>32 KiB bank maps to 0x8000-0xffff" .-> B0
+    COMMON -.-> B1
+    COMMON -.-> B2
+    COMMON -.-> B3
+    COMMON -.-> B4
+    COMMON -.-> B5
+    COMMON -.-> B6
+    COMMON -.-> B7
+```
+
+No static call site has been found, from any loaded image, into any of
+the bank-specific content above (the CGI table, the dead bank-3 table, the
+UPnP template, or `produce_burn.cgi`) — see Rounds 11, 15, 17. The one
+exception is `boot_init_sequence` → bank 6's keyword-matcher cluster,
+which is a real, found call (Round 18).
 
 ## Setup
 
@@ -1285,6 +1317,58 @@ the real dispatch mechanism isn't findable through more bank-by-bank
 linear disassembly and xref search — it would need either a full
 cross-bank call-graph/emulation pass (the effort `FINDINGS.md` §2 already
 decided wasn't worth it) or real hardware to trace dynamically.
+
+## Round 18 — carved bank 6: the first thing that looks like the boot sequence
+
+Carved `common + bank 6` (file offset `0x38000`-`0x3ffff`), imported as
+`common_bank6.bin`, disassembled both halves.
+
+**No HTTP/UPnP/console strings at all** — a keyword sweep (`GET `, `POST `,
+`.cgi`, `Content-`, `Cookie`, `upnp`, `SSDP`, `<html`, `<form`, `Error`,
+`input:`, ...) came back completely empty, and so did Ghidra's own string
+finder. Characterizing the bank by content instead: a byte-level scan
+found **a 14,168-byte all-zero gap, `CODE:b8a6`-`0xeffd`** — more than
+four times the size of Round 13's biggest gap (3,245 bytes), the largest
+dead zone found in this project so far.
+
+**Immediately after the gap is something new: a dense, 84-switch-table
+cluster of mutually-recursive functions**, `CODE:eff8`-`0xffff` (~4 KiB).
+Sampled several with `batch_decompile`; nearly every one follows the same
+idiom: `*ptr = 0x61 ('a'); A ^= 0x20` (the ASCII case-fold bit) then an
+indirect call through a jump-table pointer *passed in as a parameter* —
+`(*(code *)(param_2 + bVar1))()`. Pulling every printable-ASCII immediate
+used across the cluster (481 of them) shows it's overwhelmingly `'a'` and
+`' '` with a long tail of other letters — the signature of a generic,
+case-insensitive, character-by-character keyword/string matcher, not
+string literals printed verbatim. Labeled the entry `CODE:eff8` as
+`keyword_matcher_cluster_entry`.
+
+**Traced its one real caller, and it's a significant find.** `CODE:fd24`
+(reached here via `FUN_CODE_f24e`/`f370`) is called from `CODE:54d4`,
+inside a common-resident function at `CODE:5400` — renamed
+`boot_init_sequence`. Decompiling it shows a long, ordered chain: poll two
+status flags to `-1`, then call a dozen-plus distinct subsystem-init
+functions by name (`func_0x1f79`, `func_0x40e8`, `FUN_CODE_4254`,
+`FUN_CODE_141b/144b/1493/1487/148d/1481`, `FUN_CODE_15f5`, three calls to
+`func_0x1d57`, `func_0x1c67/1c73/1c79`, `FUN_CODE_2c81`, `FUN_CODE_5014`),
+check a cluster of diagnostic bytes, enable global interrupts (`EA=1`),
+call into the keyword-matcher cluster (`FUN_CODE_fd24`), copy an 8-entry
+table out of CODE space, then tail-call a shared "phase transition"
+trampoline (`FUN_CODE_266c(0x1704,...)`) — the same `0x266c` primitive
+seen with different small common-address arguments throughout Rounds 10,
+11 and 17. This reads like the genuine once-per-boot initialization
+sequence: call every subsystem's init routine in turn, including — here —
+a keyword matcher, which is far more consistent with parsing a boot-time
+text config blob (NVRAM `key=value` directives, case-insensitively) than
+with live HTTP request parsing.
+
+**Still no caller for `boot_init_sequence` itself** — same limitation as
+everything else traced in this project (nothing calls the C startup/reset
+path directly either, in any image checked). But this is a qualitatively
+different find from every previous round's leaf-level content: it's the
+first thing that *looks like* the top of the call tree rather than a
+dead end, and it gives the keyword-matcher cluster a plausible, coherent
+purpose (boot-time config parsing) instead of leaving it as an orphan.
 
 ## Reproducing this
 
