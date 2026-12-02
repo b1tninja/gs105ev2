@@ -35,6 +35,7 @@ downloads/**
 !downloads/utilities/README.md
 !downloads/utilities/HASHES.md
 !downloads/meta/*.md
+!downloads/datasheets/README.md
 
 # ---------------------------------------------------------------------------
 # Editor / OS

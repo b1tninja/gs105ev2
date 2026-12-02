@@ -60,6 +60,19 @@ pages; text extracted locally with `pdftotext`). Caveats:
 - Section 9.17 (embedded 8051) is only a few lines long, and the memory
   figures were not cross-checked against a second source.
 
+**Update, 2026-12-02: cross-checked against a second copy.** A later copy
+of the same datasheet — filename `RTL8367N-VB-CG_Datasheet_1.0.pdf`,
+page-footer revision "Rev. 0.1", PDF metadata dated 2017 (vs. the 2014
+draft above) — was added to the project's local research materials; see
+[`../downloads/datasheets/README.md`](../downloads/datasheets/README.md)
+(not committed, same non-redistribution policy). It **corroborates**
+every fact already cited here (the 8051 feature list, the strapping-pin
+table) rather than adding new ones, and it still has **no SFR or
+peripheral register map** for the embedded 8051 — the gap
+[`GHIDRA-NOTES.md`](GHIDRA-NOTES.md) Round 9 already hit when looking for
+the bank-select register's address remains open; this second source
+doesn't close it.
+
 ## The 8051 is on-die — there is no separate management MCU
 
 **[sourced]** The datasheet lists an "Integrated 8051 microprocessor" in the
