@@ -126,6 +126,17 @@ this project (the infra session, or having the unit in hand).
   checked are false positives on a common data byte (`0x73`), the same
   trap Round 17 flagged for bank 4; not the dispatcher. Same unresolved
   "no caller found" result as every bank since Round 7.
+- **Bank 9 carved** (Round 21): contains the httpd's own HTTP strings for
+  the first time — literal `Content-Type`/`Content-Length`/
+  `Content-Encoding` header templates and a ~45-entry manifest of the
+  web-UI's gzip'd JS/CSS/help-page/icon filenames, directly confirming
+  this project's existing "in-house httpd + 11 gzip'd web-UI assets"
+  description from firmware content rather than inference. Also contains
+  one embedded PNG's raw compressed bytes. No code referencing either the
+  header-template block or the filename manifest was found; a second
+  false dispatcher lead (Keil carry-propagation arithmetic, same shape as
+  Round 17's) was identified and ruled out. Same unresolved "no caller
+  found" result as every bank since Round 7.
 
 ## 3. Management protocol & library — [`NSDP-PROTOCOL.md`](NSDP-PROTOCOL.md), [`LIBRARY.md`](LIBRARY.md), [`WEBUI-AUTH.md`](WEBUI-AUTH.md)
 

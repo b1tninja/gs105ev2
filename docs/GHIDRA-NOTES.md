@@ -35,8 +35,9 @@ flowchart TD
     R18["Round 18<br/>Bank 6: a boot_init_sequence calling<br/>a keyword-matcher cluster -- first thing<br/>that looks like the top of the call tree"]:::done
     R19["Round 19<br/>Bank 7: real sal_*_config_restore<br/>function names -- factory-reset subsystem<br/>list, confirms sal_upnp by firmware's own naming"]:::done
     R20["Round 20<br/>Bank 8: per-port/VLAN default-config<br/>initializer, no strings -- a 29-hit<br/>'dispatcher' byte-scan debunked as<br/>false positives on a common data byte"]:::deadend
+    R21["Round 21<br/>Bank 9: httpd's own HTTP header<br/>templates + web-UI asset manifest<br/>+ an embedded PNG -- new protocol<br/>evidence, dispatcher still not found"]:::open
 
-    R1 --> R2 --> R3 --> R4 --> R5 --> R6 --> R7 --> R8 --> R9 --> R10 --> R11 --> R12 --> R13 --> R14 --> R15 --> R16 --> R17 --> R18 --> R19 --> R20
+    R1 --> R2 --> R3 --> R4 --> R5 --> R6 --> R7 --> R8 --> R9 --> R10 --> R11 --> R12 --> R13 --> R14 --> R15 --> R16 --> R17 --> R18 --> R19 --> R20 --> R21
 ```
 
 Green = confirmed finding. Yellow = blocked, resumed later. Red = a lead
@@ -60,7 +61,8 @@ flowchart TD
     B6["Bank 6<br/>14,168-byte zero gap, then a<br/>case-insensitive keyword-matcher<br/>cluster called from boot_init_sequence<br/>(Round 18)"]
     B7["Bank 7<br/>sal_*_config_restore debug-string table --<br/>real internal function names for every<br/>subsystem incl. sal_upnp (Round 19)"]
     B8["Bank 8<br/>no strings; per-port/VLAN default-config<br/>initializer using the same generic helpers --<br/>a 29-hit JMP@A+DPTR byte-scan was<br/>debunked as false positives (Round 20)"]
-    B9["Banks 9-31<br/>not yet carved"]
+    B9["Bank 9<br/>httpd's own HTTP header templates<br/>(Content-Type/-Length/-Encoding), a<br/>~45-entry web-UI asset filename manifest,<br/>and one embedded PNG's raw bytes (Round 21)"]
+    B10["Banks 10-31<br/>not yet carved"]
 
     COMMON -. "SFR 0x96 selects which<br/>32 KiB bank maps to 0x8000-0xffff" .-> B0
     COMMON -.-> B1
@@ -72,6 +74,7 @@ flowchart TD
     COMMON -.-> B7
     COMMON -.-> B8
     COMMON -.-> B9
+    COMMON -.-> B10
 ```
 
 No static call site has been found, from any loaded image, into any of
@@ -1505,6 +1508,81 @@ one-by-one did not look likely to change the conclusion.
 **Same dispatcher result as every round since 7.** `get_xrefs_to` on the
 bank's entry point (`0x8000`) and on one of the repeated per-port blocks
 (`0xbc79`) found no callers.
+
+## Round 21 — carved bank 9: the httpd's own HTTP strings, and an embedded PNG
+
+Carved `common + bank 9` (flash offset `0x50000`-`0x57fff`), imported as
+`common_bank9.bin`. This is the emptiest bank found so far: 24,912 of
+32,768 bytes are zero (76%), nearly all of it one contiguous run
+(bank-relative `0x1082`-`0x6ffe`, i.e. logical `0x9082`-`0xeffe`). Real
+content is squeezed into two small regions: the front (`0x8000`-roughly
+`0x9000`) and a tail (`0xeffe`-`0xffff`).
+
+**The front region is, for the first time in this investigation, the
+httpd's own HTTP protocol strings, not a CGI page or a feature
+template.** A raw ASCII scan turned up, verbatim:
+
+```
+Content-Type: image/png
+Cache-Control:max-age=3600, public
+Content-Type: application/x-javascript
+Content-Encoding: gzip
+Content-Type: text/css
+Content-Type: text/html
+Content-Length: %u
+```
+
+immediately followed (from `CODE:8a41`) by a roughly 45-entry manifest of
+web-UI asset filenames — icons (`arrow_down.png`, `icon_home.png`,
+`list_icon.png`...), help pages (`help_8021q_basic_vlan.html`,
+`help_qos.html`, `help_switch_discovery.html`...), and gzip'd JS/CSS/i18n
+bundles (`frame.js.gz`, `help.css.gz`, `en.js.gz`, `de.js.gz`,
+`jquery.md5.js.gz`, `login.js.gz`, `style.css.gz`). This is direct,
+firmware-sourced confirmation of the "in-house httpd + 11 gzip'd web-UI
+assets" description already in `FINDINGS.md` §2 — the first time the
+actual MIME-type/header strings and the actual filename list have been
+found in flash, rather than inferred from the format of other content.
+Also present: `"error!loader image exceed max"`, an error string whose
+wording (`loader`, `image`, `exceed max`) suggests the firmware-upgrade
+path (`loader_upg.cgi`/`fwug.cgi` in the Round 7 CGI table), though no
+code in this image was found to actually use it — see below.
+
+**The code preceding these strings is a handful of small, legitimate
+bit/nibble-manipulation routines**, not a string-table walker: the bank's
+entry point (renamed `bank9_entry_field_merge`) merges two input bytes
+into a pair of XDATA fields using bit-shift/mask loops, then conditionally
+calls into a byte-bounds check; a second routine (`0x8243`-`0x82d0`) loops
+5 times (plausibly once per switch port) copying a value via the Round
+15/16 generic string-copy helper. None of these touch the HTTP-string or
+filename-manifest region directly — no `MOV DPTR` immediate or
+generic-pointer-tag byte pattern into that region was found anywhere in
+this image, the same "found the table, not the code that walks it" result
+as the Round 7 CGI table, the Round 14 UPnP template, and Round 17's
+`produce_burn.cgi`.
+
+**A second false dispatcher lead, same shape as Round 17's and Round
+20's.** The bank-9 entry function conditionally calls `CODE:8fe0`, which
+Ghidra's own decompiler flagged with `"Could not recover jumptable at
+0x9002. Too many branches"` — exactly the warning that turned out to be
+Keil carry-propagation arithmetic in Round 17. Direct disassembly at
+`0x8fe0` confirms it: a dense run of writes to scattered SFR-looking
+addresses interleaved with `NOP`s and a `JZ` that branches to the very
+next instruction (a tell that this is misaligned/compiler-generated
+arithmetic, not real control flow), ending in the `JMP @A+DPTR` at
+`0x9002`. Labeled `NOT_a_dispatcher_keil_carry_arith` in Ghidra so a
+future round doesn't re-open it.
+
+**The tail region (`0xeffe`-`0xffff`) is the raw bytes of one embedded
+PNG** — recognizable `IDAT`/`PLTE`/`tRNS`/`cHRM` chunk tags and an
+`"Adobe ImageReady"` software-identifier string, i.e. compressed pixel
+data and metadata, not code or further text. Labeled
+`embedded_png_binary_data` in Ghidra. Consistent with `FINDINGS.md`'s
+"embedded PNGs" note; which filename from the manifest this particular
+image corresponds to was not determined (no header/length field tying
+the two together was found in this bank).
+
+**Same dispatcher result as every round since 7.** `get_xrefs_to` on the
+bank's entry point (`0x8000`) found no callers.
 
 ## Reproducing this
 
