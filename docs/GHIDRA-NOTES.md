@@ -30,8 +30,9 @@ flowchart TD
     R13["Round 13<br/>Zero regions explained:<br/>stable linker padding for<br/>dead/excluded code, both FW builds"]:::done
     R14["Round 14<br/>Bank 5 carved: no Set-Cookie,<br/>but a UPnP IGD device-description<br/>XML template -- new protocol surface"]:::open
     R15["Round 15<br/>UPnP template wired to real<br/>plumbing, but no call site found<br/>across 5 images -- same open question<br/>as the httpd dispatcher"]:::open
+    R16["Round 16<br/>Bank 1: UART manufacturing console --<br/>and Round 15's thunks are bank-context-<br/>generic, not UPnP-specific"]:::open
 
-    R1 --> R2 --> R3 --> R4 --> R5 --> R6 --> R7 --> R8 --> R9 --> R10 --> R11 --> R12 --> R13 --> R14 --> R15
+    R1 --> R2 --> R3 --> R4 --> R5 --> R6 --> R7 --> R8 --> R9 --> R10 --> R11 --> R12 --> R13 --> R14 --> R15 --> R16
 ```
 
 Green = confirmed finding. Yellow = blocked, resumed later. Red = a lead
@@ -1152,6 +1153,57 @@ turned up. **Not dead, not confirmed live** — settling it needs either the
 same cross-bank call-graph effort the project has already decided isn't
 worth it for the CGI dispatcher (see `FINDINGS.md` §2), or real hardware to
 observe an actual UPnP discovery exchange on the wire.
+
+## Round 16 — carved bank 1: a UART console, and a correction to Round 15
+
+Carved `common + bank 1` (file offset `0x8000`-`0xffff`), imported as
+`common_bank1.bin`, disassembled both halves.
+
+**Bank 1 is a UART/serial manufacturing console, not web/UPnP code.** A
+keyword sweep for HTTP/UPnP strings (`GET `, `POST `, `HTTP/1.`, `.cgi`,
+`Content-`, `Cookie`, `charset`, ...) came back completely empty. Reading
+the bank's own content directly instead turned up a small, distinct set of
+`printf`-style prompts: `" saved to Flash\n"`, `"Error input\n"`, `"  IP:
+%d.%d.%d.%d\n"`, `"GW:%d.%d.%d.%d\n"`, `" MAC:%02bX.%02bX..."`, `"Format:
+XX:XX:XX:XX:XX:XX, press Enter to submit.\n"`, `"input: "`. That's a
+console-driven IP/gateway/MAC/mask entry prompt — almost certainly a
+manufacturing or recovery-mode UART menu, not anything reachable over the
+network. Labeled the region `uart_console_manufacturing_prompts` at
+`CODE:8000`. Only two `JMP @A+DPTR` sites exist in bank 1's own window
+(`0x803a`, `0x80a5`), both inside the string-heavy region — consistent
+with a `%c`/`%d`/`%s` format-specifier switch inside a small print
+routine, not a real command dispatcher; the actual char-by-char input
+parser for this console (if there's more to it) wasn't located this round.
+
+**This also corrects how Round 15's finding should be read.** Checking
+common for `MOV DPTR,#imm` loads into bank 1's string region surfaced
+`CODE:0ea1: MOV DPTR,#0x80a4` and `CODE:0ea7: MOV DPTR,#0x8100` — *the
+exact same two instructions* Round 15 found pointing at the UPnP
+template's lead-in and its very start, in `common_bank5.bin`. Reading bank
+1's own bytes at `0x80a4` confirms it: `"...ss Enter to submit.\n\0input:
+\0"` — the tail of the manufacturing-console prompt, not UPnP XML.
+
+So `CODE:0ea7` is not "the UPnP template's thunk" — it's a **bank-context-
+generic** "print whatever is at fixed offset `0x8100` in whichever bank
+happens to be active right now" primitive. What it actually prints
+depends entirely on which bank was selected before it ran: the UPnP IGD
+root tag if bank 5 is active, a console prompt fragment if bank 1 is
+active, and presumably something else again in any other bank that
+happens to have meaningful content at that same offset. The same must be
+true of all 139+ entries in Round 15's table — each is a fixed *offset*,
+reused across every bank, not a fixed *string*.
+
+This actually makes the "no caller found" result from Round 15 easier to
+believe rather than harder: this is obviously a widely-shared, heavily
+reused primitive (the same offset serves at least two completely
+unrelated features already), so it almost certainly has real callers
+somewhere — just not in any of the six images checked so far (common,
+bank 0, bank 1, bank 2, bank 3, bank 5). Whoever calls it must *also* be
+the one selecting which bank is active immediately beforehand, which is
+exactly the still-missing piece of the httpd/CGI dispatcher puzzle this
+project has been chasing since Round 4 (bank-select mechanism, Round 10)
+and Round 7 (the CGI table itself) — this is one more facet of the same
+unresolved question, not a separate one.
 
 ## Reproducing this
 

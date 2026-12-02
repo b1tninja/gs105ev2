@@ -137,8 +137,14 @@ All of the following are **[sourced]** from the datasheet's pin descriptions
   (58), `SPIF_CS` (59) form a SPI master port ("Flash Interface"), enabled by
   the `EN_SPIF` strap (pin 68, pulled up = enabled).
 - **UART.** `UART_RX` (54) and `UART_TX` (55) exist as multiplexed GPIO pins,
-  so the chip has a UART in silicon. Whether the GS105Ev2 firmware or board
-  uses it is unknown (see teardown plan).
+  so the chip has a UART in silicon. **Partially answered:** firmware bank 1
+  (file offset `0x18000`-`0x1ffff` of the stripped payload) contains
+  `printf`-style UART console prompts — IP/gateway/MAC/mask entry, "saved to
+  Flash", "Error input" — consistent with a manufacturing or recovery-mode
+  serial menu ([`GHIDRA-NOTES.md`](GHIDRA-NOTES.md) Round 16). This confirms
+  the firmware *uses* the UART in some build/mode; still open is whether
+  it's active on a stock retail unit or only in a factory-test image, and
+  whether it needs a strap/button combo to enter (see teardown plan).
 - **JTAG.** No JTAG pin appears in the pin-name search of the datasheet text.
   The only test pin documented is `RTT1` ("Reserved for Internal Use. Must be
   left floating"). Do not expect a documented JTAG port.
