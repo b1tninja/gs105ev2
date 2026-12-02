@@ -31,8 +31,9 @@ flowchart TD
     R14["Round 14<br/>Bank 5 carved: no Set-Cookie,<br/>but a UPnP IGD device-description<br/>XML template -- new protocol surface"]:::open
     R15["Round 15<br/>UPnP template wired to real<br/>plumbing, but no call site found<br/>across 5 images -- same open question<br/>as the httpd dispatcher"]:::open
     R16["Round 16<br/>Bank 1: UART manufacturing console --<br/>and Round 15's thunks are bank-context-<br/>generic, not UPnP-specific"]:::open
+    R17["Round 17<br/>Bank 4: real produce_burn.cgi page,<br/>matched to Round 7's table -- but still<br/>no dispatcher across 7 images"]:::open
 
-    R1 --> R2 --> R3 --> R4 --> R5 --> R6 --> R7 --> R8 --> R9 --> R10 --> R11 --> R12 --> R13 --> R14 --> R15 --> R16
+    R1 --> R2 --> R3 --> R4 --> R5 --> R6 --> R7 --> R8 --> R9 --> R10 --> R11 --> R12 --> R13 --> R14 --> R15 --> R16 --> R17
 ```
 
 Green = confirmed finding. Yellow = blocked, resumed later. Red = a lead
@@ -1204,6 +1205,86 @@ exactly the still-missing piece of the httpd/CGI dispatcher puzzle this
 project has been chasing since Round 4 (bank-select mechanism, Round 10)
 and Round 7 (the CGI table itself) — this is one more facet of the same
 unresolved question, not a separate one.
+
+## Round 17 — carved bank 4: a real CGI page, still no dispatcher
+
+Carved `common + bank 4` (file offset `0x28000`-`0x2ffff`), imported as
+`common_bank4.bin`, disassembled both halves.
+
+**Found a genuine, well-formed CGI page — not dead code this time.** A
+keyword sweep turned up `.cgi` and `Content-` inside bank 4's own window.
+Reading the surrounding bytes (`CODE:f9eb` onward) gives a complete,
+correctly-formed HTTP response template:
+
+```
+Content-Type: text/html
+Cache-Control: no-cache
+Expires: -1
+<html>
+<head>
+<title>Produce Burn-in</title>
+<link rel="stylesheet" type="text/css" href="/login.css">
+<script src="/login.js" type="text/javascript"></script>
+...
+<form method="post" action="produce_burn.cgi">
+  <div class="contaiHeader"><span>Produce Burn-in</span></div>
+  <div class="container">
+    <span class="txtlab txtlabLen2">MAC Address:</span>
+    <input class="containInput containInputLen" ...
+```
+
+Labeled it `produce_burn_cgi_html_template` at `CODE:f9eb`. This is a
+manufacturing/factory burn-in test page (MAC-address entry form posting to
+`produce_burn.cgi`), referencing the same `/login.css`/`/login.js` assets
+`FINDINGS.md` already documents as part of the gzip'd web-UI asset set.
+Unlike Round 13's bank-3 table or (possibly) Round 14/15's UPnP template,
+nothing here looks broken or orphaned — proper headers, proper markup,
+internally consistent.
+
+**Cross-confirmed against the Round 7 CGI table.** Searching `common_bank2.bin`
+for the literal byte pattern `produce_burn` finds it twice (`CODE:ccf1`,
+`CODE:d451`); reading around the first hit shows it sitting right in the
+Round 7 path-string list: `...fPwd.cgi\0Unauth\0/produce_burn.cgi\0
+/mac_sn.cgi\0/r...`. So `/produce_burn.cgi` is a real, already-catalogued
+endpoint from Round 7's 34+-entry table — this round pins down *where its
+actual page content lives* (bank 4), the first time any single endpoint
+from that table has been matched to a specific bank's resident content.
+
+**Still no dispatcher.** Searched for `MOV DPTR,#imm` loads (both from
+common and from within bank 4 itself) landing anywhere in the
+`0xf900`-`0xfc00` template region, and queried Ghidra's own reference
+manager directly against the template's start address — all empty, the
+same result as every other piece of content traced so far (Round 11, 12,
+15, 16).
+
+**One promising-looking lead, ruled out.** `CODE:fb72`, very close to the
+template, decompiles with Ghidra's own warning `"Could not recover
+jumptable at 0xfb84. Too many branches"` and an indirect call —
+exactly what a dispatcher would look like. Read it closely instead of
+taking the warning at face value: the computed index is built entirely
+from the function's own byte parameters with carry propagation
+(`param_1 + (param_5 - carry) + param_7`), the signature of Keil-generated
+multi-byte arithmetic runtime support code, not request routing. Flagged
+with a plate comment so a future round doesn't re-chase it.
+
+**Also reconfirms Round 16's "generic offset" picture.** The same set of
+common→banked-window call targets from Round 11/12 (`0x9534`, `0xecea`,
+`0xf8c4`, `0x8560`, `0x8700`, `0x86f7`, `0x8565`, `0x8ee6`, `0x8eb8`,
+`0x8f20`, `0x87e6`, `0x8041`, `0x8247`, `0x8250`, `0xc634`) shows up
+identically when common calls into bank 4's window — the same fixed
+offsets, reused across at least three different banks now (3, 4, and by
+implication whichever bank is active when this common code runs), not
+addresses tied to one specific bank's content.
+
+**Where this leaves the dispatcher question.** Seven carved images now
+(common, banks 0, 1, 2, 3, 4, 5) and not one static call site has been
+found into any piece of content this project has identified — the Round 7
+CGI table, Round 12's bank-3 table, Round 14/15's UPnP template, or this
+round's `produce_burn.cgi` page. That's a strong, convergent signal that
+the real dispatch mechanism isn't findable through more bank-by-bank
+linear disassembly and xref search — it would need either a full
+cross-bank call-graph/emulation pass (the effort `FINDINGS.md` §2 already
+decided wasn't worth it) or real hardware to trace dynamically.
 
 ## Reproducing this
 

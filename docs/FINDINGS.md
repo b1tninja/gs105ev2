@@ -92,6 +92,13 @@ this project (the infra session, or having the unit in hand).
   whether it's actually reachable on real hardware. See "Round 14"/"Round
   15" in
   [`GHIDRA-NOTES.md`](GHIDRA-NOTES.md).
+- **One CGI endpoint's page content located: `produce_burn.cgi` lives in
+  bank 4** (Round 17) — a factory/manufacturing burn-in test page (MAC
+  address entry form), well-formed and matched directly against its
+  listing in the Round 7 CGI table. Same unresolved dispatcher problem as
+  everything else here: no static call site into it found despite checking
+  seven carved images (common + banks 0, 1, 2, 3, 4, 5) — strong evidence
+  the dispatcher isn't findable by more bank-by-bank static analysis alone.
 
 ## 3. Management protocol & library — [`NSDP-PROTOCOL.md`](NSDP-PROTOCOL.md), [`LIBRARY.md`](LIBRARY.md), [`WEBUI-AUTH.md`](WEBUI-AUTH.md)
 
