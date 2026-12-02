@@ -14,7 +14,7 @@ every config *write* remain unverified against hardware.
 flowchart TD
     DEV["1. Device & silicon<br/>RTL8367N + on-die 8051 -- CONFIRMED"]
     FW["2. Firmware<br/>container + bank layout -- CONFIRMED<br/>CGI table + bank-select SFR found<br/>dispatcher itself -- OPEN"]
-    PROTO["3. Protocol & library<br/>NSDP reimplemented, unit-tested<br/>reads safe, writes gated+unverified"]
+    PROTO["3. Protocol & library<br/>NSDP reimplemented, unit-tested<br/>reads safe, writes gated+unverified<br/>UPnP/SSDP client added, unverified"]
     SEC["4. Security posture<br/>known CVEs patched by 1.6.0.25<br/>mgmt-plane design weak by nature"]
     VLAN["5. VLAN isolation plan<br/>drafted -- blocked on infra answers"]
 
@@ -99,6 +99,14 @@ this project (the infra session, or having the unit in hand).
   everything else here: no static call site into it found despite checking
   seven carved images (common + banks 0, 1, 2, 3, 4, 5) — strong evidence
   the dispatcher isn't findable by more bank-by-bank static analysis alone.
+- **First thing that looks like the actual boot sequence** (Round 18, bank
+  6): a function renamed `boot_init_sequence` calls a long, ordered chain
+  of per-subsystem init routines and, among them, a dense case-insensitive
+  keyword-matching cluster (bank 6) — plausibly a boot-time text config
+  parser, not a live request parser. Still no caller found for
+  `boot_init_sequence` itself, but it's the first find in this whole
+  investigation that looks like the top of the call tree rather than a
+  dead end.
 
 ## 3. Management protocol & library — [`NSDP-PROTOCOL.md`](NSDP-PROTOCOL.md), [`LIBRARY.md`](LIBRARY.md), [`WEBUI-AUTH.md`](WEBUI-AUTH.md)
 
@@ -107,6 +115,12 @@ this project (the infra session, or having the unit in hand).
   port speeds, 802.1Q + port-based VLANs, PVIDs, port stats, QoS/IGMP/
   bandwidth/mirror. Reads are safe; **writes are gated** (`allow_write=True` +
   password) and **hardware-unverified**. 16 deterministic wire-format tests.
+- **UPnP/SSDP client added** (`gs105ev2.upnp`, `gs105ev2 upnp-discover` CLI
+  subcommand): standard SSDP M-SEARCH discovery and device-description
+  parsing, unit-tested without hardware. Exists specifically to answer the
+  open question from the firmware side (Round 14-15): does a real switch
+  actually respond to SSDP with a description matching the template found
+  in flash. Not yet run against a real device.
 - **Web UI login** hashes `MD5(interleave(password, rand))` client-side over
   **plain HTTP** — a weak, replayable-on-LAN scheme, not transport security.
 

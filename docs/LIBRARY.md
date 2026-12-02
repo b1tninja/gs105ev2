@@ -1,10 +1,12 @@
 # `gs105ev2` Python library
 
-An independent, stdlib-only NSDP client for NETGEAR GS105Ev2-class smart
-switches. Protocol layout and TLV codes come from
-[`NSDP-PROTOCOL.md`](NSDP-PROTOCOL.md) (cross-checked against the community
-`ProSafeLinux`/`ngadmin` projects, cited in [`research.md`](research.md), then
-reimplemented here); legal framing is in [`../LEGAL.md`](../LEGAL.md).
+An independent, stdlib-only client for NETGEAR GS105Ev2-class smart
+switches: NSDP (management protocol) and, as of the Ghidra firmware
+investigation's Round 14-18 findings, UPnP/SSDP discovery. Protocol layout
+and TLV codes come from [`NSDP-PROTOCOL.md`](NSDP-PROTOCOL.md)
+(cross-checked against the community `ProSafeLinux`/`ngadmin` projects,
+cited in [`research.md`](research.md), then reimplemented here); legal
+framing is in [`../LEGAL.md`](../LEGAL.md).
 
 ```mermaid
 flowchart LR
@@ -14,10 +16,14 @@ flowchart LR
     WIRE["gs105ev2.nsdp<br/>Packet/Tlv encode-decode<br/>(unit-tested, no hardware needed)"]
     UDP["UDP socket<br/>broadcast or unicast, ports 63321-63324"]
     SW["GS105Ev2 switch<br/>(NSDP-capable firmware only)"]
+    UPNP["gs105ev2.upnp<br/>discover_ssdp / fetch_device_description<br/>(unit-tested, no hardware needed)"]
+    MCAST["UDP multicast<br/>239.255.255.250:1900"]
 
     CLI --> CLIENT
     SCRIPT --> CLIENT
+    SCRIPT --> UPNP
     CLIENT --> WIRE --> UDP <--> SW
+    UPNP --> MCAST <-.->|"unverified: no firmware call site<br/>found into the UPnP template<br/>(GHIDRA-NOTES.md Round 15)"| SW
 ```
 
 ## Status / what's verified
@@ -72,10 +78,22 @@ gs105ev2 version --ip 192.0.2.50
 gs105ev2 ports   --ip 192.0.2.50              # per-port link speed
 gs105ev2 vlans   --ip 192.0.2.50              # 802.1Q membership
 gs105ev2 pvids   --ip 192.0.2.50              # per-port default VLAN
+gs105ev2 upnp-discover                        # SSDP M-SEARCH (see note below)
+gs105ev2 upnp-discover --describe             # + fetch each reply's device description
 ```
 
 With no running install, `python tools/nsdp_discover.py` runs discovery
 directly off `src/` (zero-install wrapper).
+
+**`upnp-discover` is answering an open firmware question, not a settled
+feature.** Round 14-15 of the Ghidra investigation found a complete UPnP
+root-device description XML template in firmware bank 5, but found no
+static call site wiring it to a live SSDP responder — see
+[`GHIDRA-NOTES.md`](GHIDRA-NOTES.md) Rounds 14-15. A no-reply result from
+this command is not a bug; it may simply mean the switch doesn't actually
+answer SSDP on this firmware. A reply whose `manufacturer`/`modelName`
+match `NETGEAR`/`GS105Ev2` would be the first hardware confirmation that
+the template is live.
 
 ## Library — reads
 
@@ -96,6 +114,25 @@ for ps in client.get_port_speeds(device_ip="192.0.2.50"):
 for v in client.get_vlans_8021q(device_ip="192.0.2.50"):
     print(v.vlan_id, v.tagged_ports, v.untagged_ports)
 ```
+
+## Library — UPnP/SSDP discovery (read-only, hardware-unconfirmed)
+
+```python
+from gs105ev2 import discover_ssdp, fetch_device_description
+
+for reply in discover_ssdp(timeout=3.0):
+    print(reply.source_ip, reply.server, reply.location)
+    if reply.location:
+        desc = fetch_device_description(reply.location)
+        print(desc.manufacturer, desc.model_name, desc.friendly_name)
+```
+
+`discover_ssdp`/`fetch_device_description`/`parse_device_description` are
+unit-tested (`tests/test_upnp.py`) against hand-built SSDP replies and an
+XML document shaped like the firmware's own template — no network or
+hardware needed for that. The live round-trip (does a real GS105Ev2 answer
+at all) is the open question this module exists to help settle; see the
+CLI note above and `GHIDRA-NOTES.md` Rounds 14-18.
 
 ## Library — VLAN writes (deliberate, unverified, your own switch only)
 

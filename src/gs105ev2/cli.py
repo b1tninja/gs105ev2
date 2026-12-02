@@ -14,6 +14,7 @@ import sys
 from collections.abc import Sequence
 
 from .client import DEFAULT_TIMEOUT, NsdpClient, NsdpError, SwitchInfo
+from .upnp import discover_ssdp, fetch_device_description
 
 
 def _print_info(info: SwitchInfo) -> None:
@@ -115,6 +116,35 @@ def cmd_pvids(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_upnp_discover(args: argparse.Namespace) -> int:
+    replies = discover_ssdp(timeout=args.timeout)
+    if not replies:
+        print(
+            "No SSDP reply. This may mean nothing is listening (the firmware's "
+            "UPnP template has no confirmed live caller - see "
+            "docs/GHIDRA-NOTES.md Round 15), or no UPnP device is on this "
+            "subnet/segment at all.",
+            file=sys.stderr,
+        )
+        return 1
+    for i, reply in enumerate(replies, 1):
+        print(f"--- reply {i} ({reply.source_ip}) ---")
+        print(f"  server: {reply.server}")
+        print(f"  location: {reply.location}")
+        print(f"  usn: {reply.usn}")
+        if reply.location and args.describe:
+            try:
+                desc = fetch_device_description(reply.location, timeout=args.timeout)
+            except OSError as exc:
+                print(f"  (description fetch failed: {exc})", file=sys.stderr)
+                continue
+            print(f"  manufacturer: {desc.manufacturer}")
+            print(f"  model: {desc.model_name} ({desc.model_number})")
+            print(f"  friendly name: {desc.friendly_name}")
+            print(f"  serial: {desc.serial_number}")
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="gs105ev2",
@@ -131,6 +161,17 @@ def build_parser() -> argparse.ArgumentParser:
     sub = parser.add_subparsers(dest="command", required=True)
 
     sub.add_parser("discover", help="broadcast and list responding switches")
+
+    upnp_parser = sub.add_parser(
+        "upnp-discover",
+        help="SSDP M-SEARCH for UPnP devices (unverified against this switch)",
+    )
+    upnp_parser.add_argument(
+        "--describe",
+        action="store_true",
+        help="also fetch and print each reply's device description",
+    )
+    upnp_parser.set_defaults(func=cmd_upnp_discover)
 
     for name, func, helptext in [
         ("info", cmd_info, "full device info"),
