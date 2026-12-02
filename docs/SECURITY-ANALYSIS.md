@@ -95,6 +95,22 @@ These are properties of the design, not bugs awaiting a fix.
    NSDP *write* path is also gone. Do not assume it is.
 5. **Single shared admin credential, no accounts.** One password guards
    everything, and it travels over the scheme in item 2.
+6. **A hardcoded account-looking string, `"Admin1NtgrDebugUser"`, is embedded
+   in firmware 1.6.0.25's login-page bank** [inferred, GHIDRA-NOTES.md Round
+   22]. Firmware-sourced, not inferred from behavior: found as a literal
+   string in the same flash bank as the login page template, next to the
+   username/password form fields. The routine that appears to compare
+   against it calls into an address range this project independently
+   established (Round 13) as dead/excluded from both traced firmware
+   builds, so **there is no evidence this check does anything on the
+   firmware traced so far** — but that conclusion rests on one specific
+   call site and has not been tested against real hardware. No
+   accompanying hardcoded password string was found near it, and a
+   targeted scan of the other page-template banks for `debug`/`backdoor`/
+   `root`/`telnet`/`ssh` found nothing else. Treat as **unconfirmed but
+   worth re-checking** if this project ever gets hardware access — this is
+   exactly the shape of a manufacturing/debug backdoor account, even though
+   the static evidence available so far says it's unreachable.
 
 **Realistic attacker.** Everything above is exploitable only by someone who can
 reach the management IP or see its traffic, which in practice means being on the

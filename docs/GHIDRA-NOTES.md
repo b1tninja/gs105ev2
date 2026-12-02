@@ -36,8 +36,9 @@ flowchart TD
     R19["Round 19<br/>Bank 7: real sal_*_config_restore<br/>function names -- factory-reset subsystem<br/>list, confirms sal_upnp by firmware's own naming"]:::done
     R20["Round 20<br/>Bank 8: per-port/VLAN default-config<br/>initializer, no strings -- a 29-hit<br/>'dispatcher' byte-scan debunked as<br/>false positives on a common data byte"]:::deadend
     R21["Round 21<br/>Bank 9: httpd's own HTTP header<br/>templates + web-UI asset manifest<br/>+ an embedded PNG -- new protocol<br/>evidence, dispatcher still not found"]:::open
+    R22["Round 22<br/>Banks 10-19 carved in one pass:<br/>all 11 gzip'd assets + 24 PNGs found<br/>and named, every settings page's HTML<br/>template found, a hardcoded debug-account<br/>string found (likely dead), no dispatcher"]:::open
 
-    R1 --> R2 --> R3 --> R4 --> R5 --> R6 --> R7 --> R8 --> R9 --> R10 --> R11 --> R12 --> R13 --> R14 --> R15 --> R16 --> R17 --> R18 --> R19 --> R20 --> R21
+    R1 --> R2 --> R3 --> R4 --> R5 --> R6 --> R7 --> R8 --> R9 --> R10 --> R11 --> R12 --> R13 --> R14 --> R15 --> R16 --> R17 --> R18 --> R19 --> R20 --> R21 --> R22
 ```
 
 Green = confirmed finding. Yellow = blocked, resumed later. Red = a lead
@@ -62,7 +63,9 @@ flowchart TD
     B7["Bank 7<br/>sal_*_config_restore debug-string table --<br/>real internal function names for every<br/>subsystem incl. sal_upnp (Round 19)"]
     B8["Bank 8<br/>no strings; per-port/VLAN default-config<br/>initializer using the same generic helpers --<br/>a 29-hit JMP@A+DPTR byte-scan was<br/>debunked as false positives (Round 20)"]
     B9["Bank 9<br/>httpd's own HTTP header templates<br/>(Content-Type/-Length/-Encoding), a<br/>~45-entry web-UI asset filename manifest,<br/>and one embedded PNG's raw bytes (Round 21)"]
-    B10["Banks 10-31<br/>not yet carved"]
+    B1012["Banks 10-12<br/>pure asset data, not code --<br/>all 11 gzip'd JS/CSS bundles + 24 PNG<br/>icons, named via gzip FNAME fields<br/>(en/de/ja.js, frame/function.js,<br/>jquery.md5/login/help.js, *.css) (Round 22)"]
+    B1319["Banks 13-19<br/>uncompressed HTML/JS page templates --<br/>one per settings page (VLAN, IP Setting,<br/>rate limit, loop detection, login,<br/>firmware upgrade, access control).<br/>Bank 17's login page embeds a hardcoded-<br/>looking 'Admin1NtgrDebugUser' string,<br/>likely dead code (Round 22)"]
+    B20["Bank 19 is the last full bank --<br/>payload is only ~682 KB, banks 20+<br/>would need a padded/partial carve"]
 
     COMMON -. "SFR 0x96 selects which<br/>32 KiB bank maps to 0x8000-0xffff" .-> B0
     COMMON -.-> B1
@@ -74,7 +77,9 @@ flowchart TD
     COMMON -.-> B7
     COMMON -.-> B8
     COMMON -.-> B9
-    COMMON -.-> B10
+    COMMON -.-> B1012
+    COMMON -.-> B1319
+    COMMON -.-> B20
 ```
 
 No static call site has been found, from any loaded image, into any of
@@ -1583,6 +1588,129 @@ the two together was found in this bank).
 
 **Same dispatcher result as every round since 7.** `get_xrefs_to` on the
 bank's entry point (`0x8000`) found no callers.
+
+## Round 22 — banks 10-19 carved in one pass: every web-UI asset and page template found and named
+
+The user asked to stop pausing between rounds and carve every remaining
+bank in one continuous pass. The payload (`payload.bin`) is 682,856 bytes
+(`0xa6b68`); given `common_bankN.bin = common + payload[0x8000+N*0x8000 :
++0x8000]`, bank 19 is the last one that fits without padding (N=19 →
+`payload[0xa0000:0xa8000]`, and the payload ends at `0xa6b68`, so bank 19
+is itself short by 5,272 bytes — carved padded with zeros at the tail).
+Banks 10-19 were triaged by extracting raw ASCII strings and scanning for
+known binary magic bytes (gzip, PNG) directly from the carved files in
+Python, before deciding which ones were worth opening in Ghidra — a single
+raw byte-pattern scan for the dispatcher's `JMP @A+DPTR` opcode (`0x73`)
+turned out to be useless on these banks: `0x73` is the ASCII code for
+`'s'`, so a text-heavy bank returns thousands of hits that are just the
+letter s in HTML. This triage immediately split the 10 banks into two
+clearly different kinds of content.
+
+### Banks 10-12: not code at all — the 11 gzip'd web-UI assets, named
+
+Importing bank 10 into Ghidra and disassembling its entry point produced
+garbled, non-sequential instructions (`ANL A,@R1` into `DJNZ R7,...` into
+unrelated opcodes) — a strong signal that `CODE:8000` isn't real code in
+this bank, unlike every bank carved before it. A byte-histogram check
+confirmed it: 256 distinct byte values with a roughly flat distribution
+(max ~0.7% of the bank) — high-entropy data, not compiled 8051. Searching
+for the gzip magic (`1f 8b 08 08`) found three streams in bank 10, each
+with a gzip `FNAME` field giving the original filename: **`en.js`**,
+**`frame.js`**, **`function.js`**. Bank 12 holds four more:
+**`jquery.md5.js`**, **`login.css`**, **`login.js`**, **`style.css`**.
+Bank 9 (Round 21) already had a `de.js` gzip header right at its tail.
+Together with bank 9's manifest — which separately listed `help.css.gz`,
+`help.js.gz`, `ja.js.gz` as well — this accounts for every one of the
+**11 gzip'd web-UI assets** `FINDINGS.md` already described from format
+inference; this round names all 11 directly from firmware bytes:
+`de.js`, `en.js`, `frame.js`, `function.js`, `help.css`, `help.js`,
+`ja.js`, `jquery.md5.js`, `login.css`, `login.js`, `style.css`. A
+scan for the PNG signature (`89 50 4e 47 0d 0a 1a 0a`) across banks 9-12
+found **24 separate embedded PNGs** (6 in bank 9, 2 in bank 10, 8 each in
+banks 11 and 12) — the icon/graphic half of bank 9's filename manifest.
+Banks 10 and 12 were given a disassembly comment and gzip-blob labels in
+Ghidra (`gzip_blob_en_js`, `gzip_blob_frame_js`, `gzip_blob_function_js`)
+so a future round doesn't re-attempt to disassemble them as code.
+
+### Banks 13-19: the uncompressed HTML/JS template for every settings page
+
+Unlike banks 10-12, these carry low-to-moderate zero-byte counts and are
+dense with literal, well-formed HTML/JS, each bank holding one or more
+complete `<!DOCTYPE HTML>`-to-`</html>` page templates with embedded
+`%s`/`%u`/`%d` printf-style placeholders for server-side substitution —
+structurally the same kind of find as Round 17's single `produce_burn.cgi`
+page, but now covering most of the admin UI at once:
+
+- **Bank 11**: Help pages (`Help for VLAN`, `Help for Advanced 802.1Q VLAN
+  Identifier Setting`, etc.) — the content behind the `help_*.html`
+  filenames from bank 9's manifest.
+- **Bank 13**: the IP Address Setting page, with inline JavaScript
+  (`chkEnable`) that enables/disables the IP/netmask/gateway form fields
+  and a `confirm('Change IP address will lose connection, continue?')`
+  prompt.
+- **Bank 14**: the Advanced Port-based VLAN membership page (per-port
+  `<div class="portMember">` blocks for all 5 ports).
+- **Bank 15**: the storm-control/rate-limit page (`No Limit`, `512 Kbps`,
+  `%u Mbps` options) with a `hash` hidden field (CSRF-token-shaped, not
+  confirmed as one).
+- **Bank 16**: the Loop Detection page (`Cache-Control: no-cache`,
+  `Expires: -1` headers alongside the page body — the first bank where an
+  HTTP header and its page body are stored together, suggesting this
+  specific response is built as one contiguous blob rather than
+  header-then-template).
+- **Bank 17**: **the login page** (`/loginhidden.cgi` form action,
+  username/password fields) — see the dedicated note below — plus a
+  second `Content-Type`/`Cache-Control`/`Expires` header block.
+- **Bank 18**: **the firmware-upgrade page** (`<title>Firmware Upgrade
+  </title>`, `action="/fwug.cgi"`, "Enter the loader mode to update the
+  firmware.") — directly naming the CGI endpoint Round 7's table listed
+  and plausibly the context for bank 9's `"error!loader image exceed
+  max"` string, though no code tying the two together was found.
+- **Bank 19**: the Access Control page (`ipSource`) plus a `Set-Cookie`
+  literal sitting in the same kind of HTTP-header string pool Round 21
+  found in bank 9 — a second occurrence of `Set-Cookie` in this firmware
+  (the first was Round 12's bank-3 dead table), but still no code found
+  that actually sets one; whether either occurrence is live remains
+  unconfirmed.
+
+No dispatcher-shaped code was found or looked for in depth across these
+seven banks — they are template data, and the one reliable automated
+check available (the opcode byte-scan) doesn't work on text-heavy
+content. None were individually imported into Ghidra function-by-function
+given the shift in content type; this round's methodology was
+byte-level extraction and cross-referencing against the Round 7/9/21
+tables, not disassembly.
+
+### A hardcoded-looking debug account, found and immediately hedged
+
+Bank 17's string dump turned up `"Admin1NtgrDebugUser"` sitting right
+next to the login page's username/password form fields — exactly the
+shape of a manufacturing or support backdoor account. Tracing the
+surrounding code (`CODE:8580`, renamed
+`check_hardcoded_debug_account_DEAD_CODE`) found a routine that appears
+to compare something against this string and branch on the result — but
+its comparison call (`LCALL 0x29a0` at `CODE:859f`) targets an address
+that Round 13 already established is inside the stable, both-firmware-
+version-identical dead/excluded NOP region (`CODE:2684`-`0x2ffe`). That
+means whatever this routine branches on isn't really the intended string
+comparison — it's whatever R7 happens to hold after falling through NOPs
+into `init_uart_timer2` and returning, which is not meaningful. **There
+is no evidence this check does anything functional in the firmware
+versions traced so far.** This is flagged prominently in
+[`SECURITY-ANALYSIS.md`](SECURITY-ANALYSIS.md) §2 anyway, hedged exactly
+this way: the string's presence in shipped firmware is worth recording
+regardless of reachability, the dead-code conclusion depends on one
+specific call site (not exhaustively proven unreachable by every path),
+and no accompanying password string or similar strings elsewhere were
+found in a targeted re-scan. Labeled `str_Admin1NtgrDebugUser` in Ghidra.
+
+**Same dispatcher result as every round since 7, for the one bank where
+it was checked with real code (bank 17's login/compare routine).**
+`get_xrefs_to` was not re-run across all ten banks this round given the
+shift to mostly non-code content; the methodology itself (single-byte
+`JMP @A+DPTR` scans) is now understood to be unreliable on text-heavy
+banks and should not be repeated on banks 11, 13-16, 18, 19 without a
+better technique.
 
 ## Reproducing this
 

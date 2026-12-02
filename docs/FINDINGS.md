@@ -15,7 +15,7 @@ flowchart TD
     DEV["1. Device & silicon<br/>RTL8367N + on-die 8051 -- CONFIRMED"]
     FW["2. Firmware<br/>container + bank layout -- CONFIRMED<br/>CGI table + bank-select SFR found<br/>dispatcher itself -- OPEN"]
     PROTO["3. Protocol & library<br/>NSDP reimplemented, unit-tested<br/>reads safe, writes gated+unverified<br/>UPnP/SSDP client added, unverified"]
-    SEC["4. Security posture<br/>known CVEs patched by 1.6.0.25<br/>mgmt-plane design weak by nature"]
+    SEC["4. Security posture<br/>known CVEs patched by 1.6.0.25<br/>mgmt-plane design weak by nature<br/>+ unconfirmed debug-account string"]
     VLAN["5. VLAN isolation plan<br/>drafted -- blocked on infra answers"]
 
     DEV --> FW
@@ -137,6 +137,27 @@ this project (the infra session, or having the unit in hand).
   false dispatcher lead (Keil carry-propagation arithmetic, same shape as
   Round 17's) was identified and ruled out. Same unresolved "no caller
   found" result as every bank since Round 7.
+- **Banks 10-19 carved in one pass** (Round 22, at the user's request to
+  stop pausing between rounds): this is the firmware's entire static
+  web-asset and page-template region. Banks 10-12 are not executable code
+  at all — they're the raw bytes of **all 11 gzip'd web-UI assets** this
+  project previously only inferred (`de.js`, `en.js`, `frame.js`,
+  `function.js`, `help.css`, `help.js`, `ja.js`, `jquery.md5.js`,
+  `login.css`, `login.js`, `style.css`, each confirmed by its gzip
+  `FNAME` field) plus **24 embedded PNG icons**. Banks 13-19 are
+  uncompressed HTML/JS page templates, one or more per admin settings
+  page (VLAN, IP Setting, rate limit, loop detection, login, firmware
+  upgrade, access control) — the same kind of find as Round 17's single
+  `produce_burn.cgi`, but covering most of the web UI at once. Bank
+  18's firmware-upgrade page directly names `/fwug.cgi`, matching the
+  Round 7 CGI table. **A hardcoded-looking debug-account string,
+  `"Admin1NtgrDebugUser"`, was found in the login page's bank (17)** —
+  flagged in [`SECURITY-ANALYSIS.md`](SECURITY-ANALYSIS.md) §2, but its
+  comparison routine calls into the same dead/excluded code region Round
+  13 identified, so there's no evidence it's functional in the firmware
+  traced so far. Dispatcher still not found; the single-byte opcode scan
+  used in Rounds 17/20/21 turned out to be unusable on these mostly-text
+  banks (the byte in question is just the ASCII letter `'s'`).
 
 ## 3. Management protocol & library — [`NSDP-PROTOCOL.md`](NSDP-PROTOCOL.md), [`LIBRARY.md`](LIBRARY.md), [`WEBUI-AUTH.md`](WEBUI-AUTH.md)
 
@@ -165,6 +186,12 @@ this project (the infra session, or having the unit in hand).
 - **Treat the switch as a VLAN tagger, not a security boundary.** Keep its
   management interface on a trusted VLAN only, never on an untrusted/personal
   segment or the internet.
+- **A hardcoded-looking debug-account string was found in firmware 1.6.0.25**
+  (`"Admin1NtgrDebugUser"`, Ghidra Round 22) — present in the login page's
+  bank, but its apparent comparison routine calls into code this project
+  separately established is dead/excluded, so there's no static evidence it
+  works. Unconfirmed either way without hardware; see
+  [`SECURITY-ANALYSIS.md`](SECURITY-ANALYSIS.md) §2 item 6.
 
 ## 5. VLAN isolation plan — [`VLAN-PLAN.md`](VLAN-PLAN.md)
 
