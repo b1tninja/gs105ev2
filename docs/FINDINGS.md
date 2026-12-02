@@ -158,6 +158,12 @@ this project (the infra session, or having the unit in hand).
   traced so far. Dispatcher still not found; the single-byte opcode scan
   used in Rounds 17/20/21 turned out to be unusable on these mostly-text
   banks (the byte in question is just the ASCII letter `'s'`).
+- **Firmware carving is complete** (Round 23): the 682,856-byte payload
+  is exactly common (`0x0000`-`0x7fff`) plus banks 0 through 19 — bank 20
+  would need bytes past the end of the payload, and there are none. Every
+  byte of `GS105Ev2_V1.6.0.25.bin`'s payload has now been imported into
+  Ghidra and at least triaged. The dispatcher was searched for across all
+  of it and not found; see the "Open" row below.
 
 ## 3. Management protocol & library — [`NSDP-PROTOCOL.md`](NSDP-PROTOCOL.md), [`LIBRARY.md`](LIBRARY.md), [`WEBUI-AUTH.md`](WEBUI-AUTH.md)
 
@@ -216,5 +222,5 @@ this project (the infra session, or having the unit in hand).
 | `gs105ev2` library (writes) | Implemented, **gated + hardware-unverified** |
 | Security analysis | Done |
 | VLAN plan | Drafted; **waiting on infra answers** |
-| Httpd/CGI handler trace | **Open**; CGI/page table recovered (Round 7); bank-select register identified as SFR `0x96` from code structure (Round 10); the bank-2 call site itself was searched for and not found in the common+bank-2 image (Round 11) — either in a bank not yet carved, or reached only through a data-driven generic-pointer tag read; dispatcher itself still untraced |
+| Httpd/CGI handler trace | **Open**; CGI/page table recovered (Round 7); bank-select register identified as SFR `0x96` from code structure (Round 10); searched for a static call site into the CGI table, the UPnP template, every page template, and every bank's own entry point across **the entire firmware image, common + all 20 banks** (Rounds 11-23, confirmed complete) — not found anywhere; reachable only through a data-driven generic-pointer tag read, real-hardware tracing, or an emulation-based cross-bank call-graph pass this project hasn't attempted |
 | Physical teardown / flash dump | **Not started** (device not in hand) |

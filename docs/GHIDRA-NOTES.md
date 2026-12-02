@@ -37,8 +37,9 @@ flowchart TD
     R20["Round 20<br/>Bank 8: per-port/VLAN default-config<br/>initializer, no strings -- a 29-hit<br/>'dispatcher' byte-scan debunked as<br/>false positives on a common data byte"]:::deadend
     R21["Round 21<br/>Bank 9: httpd's own HTTP header<br/>templates + web-UI asset manifest<br/>+ an embedded PNG -- new protocol<br/>evidence, dispatcher still not found"]:::open
     R22["Round 22<br/>Banks 10-19 carved in one pass:<br/>all 11 gzip'd assets + 24 PNGs found<br/>and named, every settings page's HTML<br/>template found, a hardcoded debug-account<br/>string found (likely dead), no dispatcher"]:::open
+    R23["Round 23<br/>Confirmed by arithmetic: bank 19 was<br/>the last one -- the 682,856-byte payload<br/>has 0 bytes left for bank 20. Every byte<br/>of this firmware image is now carved"]:::done
 
-    R1 --> R2 --> R3 --> R4 --> R5 --> R6 --> R7 --> R8 --> R9 --> R10 --> R11 --> R12 --> R13 --> R14 --> R15 --> R16 --> R17 --> R18 --> R19 --> R20 --> R21 --> R22
+    R1 --> R2 --> R3 --> R4 --> R5 --> R6 --> R7 --> R8 --> R9 --> R10 --> R11 --> R12 --> R13 --> R14 --> R15 --> R16 --> R17 --> R18 --> R19 --> R20 --> R21 --> R22 --> R23
 ```
 
 Green = confirmed finding. Yellow = blocked, resumed later. Red = a lead
@@ -65,7 +66,7 @@ flowchart TD
     B9["Bank 9<br/>httpd's own HTTP header templates<br/>(Content-Type/-Length/-Encoding), a<br/>~45-entry web-UI asset filename manifest,<br/>and one embedded PNG's raw bytes (Round 21)"]
     B1012["Banks 10-12<br/>pure asset data, not code --<br/>all 11 gzip'd JS/CSS bundles + 24 PNG<br/>icons, named via gzip FNAME fields<br/>(en/de/ja.js, frame/function.js,<br/>jquery.md5/login/help.js, *.css) (Round 22)"]
     B1319["Banks 13-19<br/>uncompressed HTML/JS page templates --<br/>one per settings page (VLAN, IP Setting,<br/>rate limit, loop detection, login,<br/>firmware upgrade, access control).<br/>Bank 17's login page embeds a hardcoded-<br/>looking 'Admin1NtgrDebugUser' string,<br/>likely dead code (Round 22)"]
-    B20["Bank 19 is the last full bank --<br/>payload is only ~682 KB, banks 20+<br/>would need a padded/partial carve"]
+    B20["Bank 19 is the LAST bank, confirmed --<br/>payload is 682,856 bytes; bank 20 would<br/>need payload[0xa8000:0xb0000], 0 bytes<br/>available. Every byte of this firmware<br/>image has now been carved (Round 23)"]
 
     COMMON -. "SFR 0x96 selects which<br/>32 KiB bank maps to 0x8000-0xffff" .-> B0
     COMMON -.-> B1
@@ -1711,6 +1712,20 @@ shift to mostly non-code content; the methodology itself (single-byte
 `JMP @A+DPTR` scans) is now understood to be unreliable on text-heavy
 banks and should not be repeated on banks 11, 13-16, 18, 19 without a
 better technique.
+
+## Round 23 — confirmed: every byte of this firmware image is now carved
+
+The user asked to carve the rest of the banks without stopping. Checked
+the arithmetic directly rather than assume: the payload is exactly
+682,856 bytes (`0xa6b68`). `common_bankN.bin` needs
+`payload[0x8000+N*0x8000 : 0x8000+(N+1)*0x8000]`; for `N=20` that's
+`payload[0xa8000:0xb0000]`, and `0xa8000` (`688,128`) is already past the
+end of the payload (`682,856`) — **zero bytes available**, not a partial
+bank. Bank 19 (Round 22) was already the last one with any content, and
+it was itself short by 5,272 bytes (padded with zeros at carve time).
+There is nothing left to carve in `GS105Ev2_V1.6.0.25.bin`: common
+(`0x0000`-`0x7fff`) plus banks 0 through 19 is the entire 682,856-byte
+firmware payload, end to end.
 
 ## Reproducing this
 
