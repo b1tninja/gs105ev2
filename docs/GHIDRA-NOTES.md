@@ -26,8 +26,9 @@ flowchart TD
     R9["Round 9<br/>datasheet register address:<br/>not publicly documented"]:::deadend
     R10["Round 10<br/>SFR 0x96 identified as<br/>the bank-select register<br/>(from code structure)"]:::done
     R11["Round 11<br/>Bank-2 call site searched<br/>for -- not found in this<br/>image, formula refined"]:::open
+    R12["Round 12<br/>Bank 3 carved + named by hand<br/>found a zero-region anomaly<br/>and a Set-Cookie string"]:::open
 
-    R1 --> R2 --> R3 --> R4 --> R5 --> R6 --> R7 --> R8 --> R9 --> R10 --> R11
+    R1 --> R2 --> R3 --> R4 --> R5 --> R6 --> R7 --> R8 --> R9 --> R10 --> R11 --> R12
 ```
 
 Green = confirmed finding. Yellow = blocked, resumed later. Red = a lead
@@ -922,6 +923,56 @@ onward, matching the 29-entry stub table) to search *their* code for a
 `MOV 0x96,#0x2`-style literal, or getting `reanalyze`/full auto-analysis
 working so Ghidra's own call-graph covers the whole image, are the two
 concrete next steps — neither attempted this round.
+
+## Round 12 — carved bank 3; no auto-rename tool exists, so named what's solid by hand
+
+Carved `common + bank 3` (file offset `0x20000`-`0x27fff` of the stripped
+payload + the shared common chunk) the same way as bank 2, imported it into
+Ghidra as `common_bank3.bin`, and disassembled both halves. Checked whether
+any Ghidra-side auto-rename/auto-identify tooling exists before doing
+anything by hand: the MCP bridge exposes composite analysis helpers
+(`analyze_function_complete`, `analyze_for_documentation`,
+`batch_rename_function_components`) but nothing that *proposes* names —
+there's no Function ID/BinDiff-style database for this 8051 + Keil C51
+target, and `list_scripts` can't enumerate Ghidra's bundled scripts headlessly
+from this bridge. So naming stayed manual: decompile a function, convince
+myself what it does, rename and plate-comment it in Ghidra, applied to both
+`common_bank3.bin` and `common_bank2.bin` since they share the same common
+region. Renamed/commented so far: `bank_select_from_R7` (`CODE:0006`),
+`bank_select_trampoline` (`CODE:025c`), and the four far-pointer
+dereference helpers as `bank_read_far_byte`/`_word`/`_3byte`/`_4byte`
+(`CODE:108d`/`109e`/`10b4`/`10ce`) — all solid, Round 10-established.
+
+**What bank 3 turned out to contain.** Its first ~260 bytes (`CODE:8000`) are
+a tight repeated block, 10 entries, each building a Keil generic far-pointer
+with tag `0x86` (→ bank 5 via the `(R3-1)&0x3F` formula) and a different
+low-byte offset, `LCALL`ing it through `0x29a0`, checking `R7` for a
+zero/nonzero result, and on success loading `DPTR` with a small common-region
+address and tail-calling through `0x2684`. Scattered elsewhere in bank 3
+there are real, meaningful functions at every address Round 11 flagged as a
+"bare LCALL into the banked window with no adjacent bank-select" (`0x9534`,
+`0x9d41`, `0xb6be`, `0xf8c4`, `0x8560`, ...) — confirming those 46 common→
+`0x8000`-`0xffff` calls from Round 11 are calls into *bank 3*, not bank 2.
+One of them, `0x9d41`, decompiles as real code whose trailing bytes spell
+out `...Set-Cookie` in ASCII — a concrete, firmware-sourced sign that bank 3
+is tied up in HTTP response/header generation, not disabled or legacy code.
+
+**A genuine anomaly, not yet explained.** `0x2684` and `0x29a0` — the two
+addresses that essentially *every* real bank-3 function in this table
+calls into — are **entirely `0x00` for 1.6+ KB**, confirmed against the raw
+stripped payload (`payload[0x2684:...]`), not a carving mistake. Ghidra's
+decompiler still treats them as callable functions (it walks the zero run as
+a chain of `NOP`s and silently merges whatever real code comes after into
+the same "function," which is a bogus merge — flagged with a plate comment
+at both addresses in both images rather than left to mislead a future
+reading). Two explanations, neither confirmed: this is genuinely dead code
+in firmware 1.6.0.25 (plausible, given how much of bank 3's own window is
+zero-filled — the live feature set may be smaller than what got compiled
+in), or there's a bank-selection/overlay mechanism in the low 32 KiB that
+this project's "common is always identical" assumption hasn't accounted
+for. Nothing here should be read as resolving — or even narrowing — the
+Round 11 bank-2 call-site question; it's an independent discovery made
+while carving bank 3 for that purpose.
 
 ## Reproducing this
 
