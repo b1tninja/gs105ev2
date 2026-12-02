@@ -118,9 +118,14 @@ this project (the infra session, or having the unit in hand).
   language-selection feature. Same unresolved dispatcher problem as
   everything else: no caller found for the orchestrating restore sequence.
 - **Bank 8 carved** (Round 20): a config-defaults initializer (no embedded
-  strings at all, unlike banks 2/4/5/7) that writes default values into a
-  cluster of XDATA addresses via the same generic helpers seen since Round
-  15, plus a repeated per-port/per-feature default-value block. A raw
+  strings at all, unlike banks 2/4/5/7). **Correction (Round 22):** the
+  calls this round described as going "via the same generic helpers seen
+  since Round 15" actually land in Round 13's documented dead/NOP zone
+  (`0x2351`-`0x2ffd`), not the real Round 15/16 helper at `0x1180` — see
+  `GHIDRA-NOTES.md`'s Round 22 erratum. The bank's general shape (default-
+  value initializer, no strings, the ruled-out false dispatcher lead) is
+  unaffected; the specific "written via the shared helper" framing is not
+  accurate. A raw
   byte-pattern scan for the dispatcher's `JMP @A+DPTR` opcode found 29
   hits — far more than any prior bank — but sampling showed all four
   checked are false positives on a common data byte (`0x73`), the same
@@ -164,6 +169,18 @@ this project (the infra session, or having the unit in hand).
   byte of `GS105Ev2_V1.6.0.25.bin`'s payload has now been imported into
   Ghidra and at least triaged. The dispatcher was searched for across all
   of it and not found; see the "Open" row below.
+- **First real cross-bank reference found** (Round 22, after carving
+  finished): bank 0 contains code (`CODE:8e5d`) that constructs a generic
+  pointer naming an exact byte offset inside bank 4's `produce_burn.cgi`
+  template — confirmed by direct byte read, not inference. Every prior
+  round found content with no caller at all; this is the first time a
+  *caller* names real content by address. The call itself, though, goes
+  through an address inside the dead zone above, so it doesn't actually
+  execute as written — it's a real reference to real content, through a
+  call that turns out to be non-functional. Whether this specific call
+  site is itself unreachable dead code (consistent with everything else
+  found so far) or there's a second, live version of this mechanism
+  elsewhere is unresolved. See `GHIDRA-NOTES.md` Round 22.
 
 ## 3. Management protocol & library — [`NSDP-PROTOCOL.md`](NSDP-PROTOCOL.md), [`LIBRARY.md`](LIBRARY.md), [`WEBUI-AUTH.md`](WEBUI-AUTH.md)
 

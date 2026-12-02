@@ -1727,6 +1727,144 @@ There is nothing left to carve in `GS105Ev2_V1.6.0.25.bin`: common
 (`0x0000`-`0x7fff`) plus banks 0 through 19 is the entire 682,856-byte
 firmware payload, end to end.
 
+## Erratum — Rounds 20-22 cited several addresses that are inside Round 13's dead zone, not the real Round 15/16 helper
+
+While building the unified overlay program (next section), a cross-bank
+generic-pointer call in bank 0 led to re-checking what `LCALL 0x26bb`
+actually does — and it's inside Round 13's dead/NOP region, not a real
+function. Checking further: **`0x254a`, `0x266c`, `0x25a6`, `0x25d1`,
+`0x25dd`, `0x2684`, `0x26bb`, `0x26c4`, `0x2cd1`, `0x23ba`, and `0x29a0`
+are all inside the single dead zone Round 13 already measured precisely
+as `0x2351`-`0x2ffd` (3,245 bytes, byte-identical in both firmware
+versions)** — Round 13's own number for this range was correct and is
+not being revised. What's wrong is that **Rounds 20, 21, and 22 (this
+round) repeatedly cited several of these addresses as "the common-area
+generic string/data-fragment helper identified in Rounds 15-16"** — that
+helper is a real, different, well-connected function at `CODE:1180`
+(reached through a thunk at `CODE:113c`, itself called from a ~139-entry
+fixed-offset table at `CODE:08fb`-`0xb4d`, re-confirmed live via
+`get_xrefs_to` just now). `0x2684` and `0x29a0` were *already* flagged as
+dead by Round 13 itself; the new mistake was treating nearby addresses
+(`0x266c`, `0x26bb`, `0x25a6`, `0x25dd`, `0x25d1`, `0x2cd1`, `0x23ba`,
+`0x254a`, `0x26c4`) as if they were separate, working siblings of the
+real `0x1180` helper, based on the calling pattern looking similar,
+without re-checking each address's actual bytes against Round 13's
+already-published dead-zone range.
+
+**What this means for Rounds 20-22's specific claims:**
+
+- **Round 20 (bank 8):** the claim that `bank8_entry_init_defaults` and
+  `FUN_CODE_f11f` write default values into XDATA "via the common-area
+  generic string/data-fragment helpers identified in Rounds 15-16
+  (`0x266c`, `0x26bb`, `0x2684`, `0x25a6`)" is **wrong as stated**. Those
+  four calls land in the dead zone, fall through its NOP-sled, and
+  execute whatever real code resumes at `CODE:2ffe` (the UART/Timer2 init
+  Round 13 named) — not a string/data-copy routine, and the arguments
+  passed (the destination XDATA address, the bytes to write) are not
+  used by it. The *direct* `MOVX @DPTR,A` writes seen elsewhere in the
+  same disassembly (e.g. `CODE:806f`, `CODE:8074` in that round's dump)
+  are unaffected by this — those are plain instructions, not calls — but
+  every "written via the shared helper" characterization built on a call
+  through one of these addresses should be read as **not actually
+  happening the way described**. The bank's entry point and its general
+  shape (default-value initialization, no embedded strings, the
+  ruled-out false dispatcher lead) are unaffected.
+- **Round 21 (bank 9):** no specific claim depended on these addresses;
+  unaffected.
+- **Round 22 (banks 10-19 and the overlay-build cross-bank finding,
+  below):** the finding that bank 0 constructs a generic pointer
+  (tag=`0x84`, offset=`0xfbfd`) directly at a real fragment of bank 4's
+  `produce_burn.cgi` template, and hands it to `LCALL 0x26bb`, is
+  **still true for the pointer construction and its target** — both were
+  confirmed by direct byte reads, independent of this error — but the
+  call itself lands in the dead zone and does not actually copy or use
+  that data. See the dedicated writeup below for what does and doesn't
+  survive this correction.
+
+**Root cause:** pattern-matching a calling convention (`MOV R3,#tag; MOV
+R2,#hi; MOV R1,#lo; [MOV DPTR,#dest]; LCALL 0xNNNN`) across several new
+banks and assuming `0xNNNN` was the already-identified helper, without
+re-reading the bytes at `0xNNNN` each time. The fix going forward: any
+newly-cited "common helper" address gets checked against actual
+non-zero bytes (or, better, against the specific confirmed address
+`0x1180`/`0x113c`) before being named as such.
+
+## Round 22 (continued) — building a unified overlay program; a real cross-bank pointer, into a dead call
+
+The user asked to actually build the Ghidra overlay-based unified
+program discussed as an alternative to full-system emulation (emulation
+is blocked: `HARDWARE.md` already establishes there's no public SFR/
+peripheral register map for the embedded 8051, so a faithful interrupt/
+peripheral model can't be built). Ghidra has no native concept of
+bank-switch state for overlays (confirmed via the NSA Ghidra repo's own
+discussion #9349 and a TI-84 Plus reversing write-up's overlay-per-bank
+pattern) — the payoff isn't automatic cross-bank resolution, it's having
+every bank addressable in one database so a *manually* decoded cross-bank
+reference has somewhere to be recorded as a real, queryable xref.
+
+**Before building the overlay structure, tried a cheaper version of the
+same idea first: grep the raw firmware payload for literal 3-byte
+generic-pointer encodings** (`tag, offset_hi, offset_lo` contiguous in
+memory) pointing at every table/template address documented so far.
+Zero hits across ten targets — the generic pointer's tag (`R3`) and
+offset (`R2:R1`) are loaded via **three separate `MOV Rn,#imm` 
+instructions**, not stored as a contiguous literal, so this approach
+doesn't work; useful to rule out quickly, and cheap enough that it was
+worth trying before building anything.
+
+**Searching instead for `MOV R3,#tag` (the single-register bank-tag
+load) across the whole payload found real candidates.** For bank 4's tag
+(`0x84`), 6 hits; 4 land inside bank 0's own real code (`CODE:8e5d`,
+`CODE:8e72`, `CODE:b687`, `CODE:b693`), one inside bank 2's
+(`CODE:f9f7`), one inside bank 10's (coincidental — bank 10 is gzip/PNG
+binary data, not code, so a 2-byte match there is statistical noise, not
+a finding). Disassembling bank 0 directly at `CODE:8e5d` (needed
+`CreateFunctionCmd` since nothing was defined there) decompiles to:
+
+```
+void FUN_CODE_8e5d(void)
+{
+  FUN_CODE_26bb(0x1b03,0xfd,0xfb,0x84);
+}
+```
+
+— a generic pointer, tag=`0x84` (bank 4), offset=`0xfbfd`, destination
+XDATA `0x1b03`. **`CODE:fbfd` in bank 4 is confirmed, by direct byte
+read, to be `' type="text" maxlength="17" name="self_mac" valu'`** —
+literally inside `produce_burn.cgi`'s MAC-address input field, the exact
+page Round 17 found. The second hit (`CODE:8e72`) targets `0xfc1a`,
+which reads `'ame="self_mac" value="%s"></div>\n\0    <span clas'` — the
+continuation of the same field, with its `%s` substitution placeholder.
+
+**This is real: bank 0 contains code that names a specific byte offset
+inside bank 4's page template, by address, not by coincidence.** That
+part survives the erratum above completely — it was confirmed by reading
+raw bytes at the target address, independent of what the call itself
+does. **What doesn't survive:** the call target, `0x26bb`, is inside the
+dead zone (see erratum above) — so this specific call, as compiled,
+falls through to the UART/Timer2 init code and never actually reads or
+copies that HTML fragment. The pointer is constructed and then
+discarded. This is a genuinely new kind of finding for this project,
+though: not "a table with no caller" (the pattern in every round since
+7) but **"a real caller, that names real content, through a call that
+turns out to be dead"** — which reframes the question. The two
+possibilities: (1) this specific call site is itself dead/unreachable
+code (consistent with everything else found so far — no caller was
+found into `FUN_CODE_8e5d` either), part of the same broad swath of
+unused SDK scaffolding as the bank-3 table; or (2) there is a *second*,
+real, non-dead version of whatever `0x26bb` was meant to be, reached by
+some other path not yet found, and this particular reference is a stale
+or duplicated one. No evidence yet distinguishes the two. `get_xrefs_to`
+on `CODE:8e5d` found no callers — same result as everything else in this
+investigation.
+
+**The overlay-program build itself was not completed this round** —
+this detour (the false-helper erratum, then confirming and writing up
+the one real finding it led to) used the round's remaining time. Picking
+it back up is the natural next step, now with the corrected
+understanding that any address cited as "a common helper" must be
+checked against real bytes first.
+
 ## Reproducing this
 
 ```powershell
