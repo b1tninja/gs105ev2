@@ -38,8 +38,9 @@ flowchart TD
     R21["Round 21<br/>Bank 9: httpd's own HTTP header<br/>templates + web-UI asset manifest<br/>+ an embedded PNG -- new protocol<br/>evidence, dispatcher still not found"]:::open
     R22["Round 22<br/>Banks 10-19 carved in one pass:<br/>all 11 gzip'd assets + 24 PNGs found<br/>and named, every settings page's HTML<br/>template found, a hardcoded debug-account<br/>string found (likely dead), no dispatcher"]:::open
     R23["Round 23<br/>Confirmed by arithmetic: bank 19 was<br/>the last one -- the 682,856-byte payload<br/>has 0 bytes left for bank 20. Every byte<br/>of this firmware image is now carved"]:::done
+    R24["Round 24<br/>Unified Ghidra overlay program built:<br/>COMMON+bank0 real, banks 1-19 as<br/>overlay blocks, 446 functions seeded<br/>from the verified per-bank analyses"]:::open
 
-    R1 --> R2 --> R3 --> R4 --> R5 --> R6 --> R7 --> R8 --> R9 --> R10 --> R11 --> R12 --> R13 --> R14 --> R15 --> R16 --> R17 --> R18 --> R19 --> R20 --> R21 --> R22 --> R23
+    R1 --> R2 --> R3 --> R4 --> R5 --> R6 --> R7 --> R8 --> R9 --> R10 --> R11 --> R12 --> R13 --> R14 --> R15 --> R16 --> R17 --> R18 --> R19 --> R20 --> R21 --> R22 --> R23 --> R24
 ```
 
 Green = confirmed finding. Yellow = blocked, resumed later. Red = a lead
@@ -1864,6 +1865,94 @@ the one real finding it led to) used the round's remaining time. Picking
 it back up is the natural next step, now with the corrected
 understanding that any address cited as "a common helper" must be
 checked against real bytes first.
+
+## Round 24 — the overlay program, built
+
+Built the unified overlay program inside `common_bank0.bin` (which
+already has COMMON + bank 0 as real, non-overlay memory at `CODE:0000`-
+`CODE:ffff`): added 19 overlay memory blocks `BANK1`-`BANK19`, each based
+at `0x8000` like the real `CODE` space, each loaded with that bank's
+exact 32 KB slice of `payload.bin` (`BANK19` correctly partial, 27,496
+bytes, matching Round 23's arithmetic). `create_memory_block` doesn't
+expose Ghidra's overlay flag, so this needed `run_script_inline` calling
+`Memory.createInitializedBlock(name, start, length, initialValue,
+monitor, true)` directly — the last `boolean` is the overlay flag the
+MCP tool doesn't surface. One gotcha: `MemoryBlock.putBytes` must target
+the address the new overlay block itself returns from `getStart()`, not
+the original `CODE:8000` address — writing to `CODE:8000` throws
+`MemoryAccessException: BANKn does not contain address CODE:8000`,
+because the overlay's address space is a distinct space from `CODE`
+even though both display as `:8000`.
+
+**Verified byte-for-byte correctness independently of the carving math**:
+read `BANK4::fbfd` through the overlay and got back the exact same
+`' type="text" maxlength="17" name="self_mac" valu'` string the Round 22
+cross-bank-pointer finding already confirmed by reading the standalone
+`common_bank4.bin` program directly.
+
+**A hard limitation surfaced immediately, and matters for how this
+program can be used going forward: the MCP bridge's own address parser
+does not know about overlay spaces.** `get_address_spaces` only lists
+`CODE, INTMEM, EXTMEM, SFR, BITS` — never the 19 `BANKn` overlay spaces,
+even after they exist and are saved. Passing `"BANK4:fbfd"` or
+`"BANK4::fbfd"` to `decompile_function`, `read_memory`,
+`disassemble_function`, etc. fails (`Unknown address space '0xbank4'`
+or `No function found`). **The overlay spaces are only reachable through
+`run_script_inline`**, using `currentProgram.getAddressFactory()
+.getAddressSpace("BANK4")` directly against the real Ghidra API. This
+means the overlay program is not a drop-in replacement for the 20
+separate per-bank programs when using the standard MCP tool surface —
+it's a supplementary database, queryable only via scripting, that makes
+manually-decoded cross-bank references (like Round 22's bank0→bank4
+pointer) recordable as a single navigable artifact instead of notes
+split across 20 open programs.
+
+**Per the user's note that part of this work is fixing up segments Ghidra's
+auto-analysis marked wrong**: the 19 new overlay blocks start out
+entirely undefined (no code, no data, nothing — they're freshly
+`createInitializedBlock`-loaded raw bytes), and Ghidra's `AutoAnalysisManager`
+silently skips overlay blocks during normal analysis (`reAnalyzeAll` +
+`startAnalysis` on an overlay address set produced zero functions,
+confirmed by counting). Manual disassembly via `Disassembler.getDisassembler`
+plus `CreateFunctionCmd` (the same workaround used since Round 20) does
+work inside overlay spaces. Rather than re-running analysis blind — which
+is exactly the kind of "data marked code, code marked data" risk the user
+flagged — every bank-region (`>=0x8000`) function entry point was seeded
+from the matching **standalone, already-analyzed** `common_bankN.bin`
+program's verified function list (`list_functions`, filtered to
+`>=0x8000`), so the overlay inherits the real analysis boundaries instead
+of guessing new ones from scratch:
+
+| Bank | Seeded | Created | Failed (overlap/thunk) |
+| --- | --- | --- | --- |
+| 1 | 55 | 51 | 4 |
+| 2 | 22 | 22 | 0 |
+| 3 | 105 | 84 | 21 |
+| 4 | 118 | 111 | 7 |
+| 5 | 35 | 23 | 12 |
+| 6 | 54 | 42 | 12 |
+| 7 | 222 | 99 | 123 |
+| 8 | 7 | 7 | 0 |
+| 17 | 1 | 1 (renamed `check_hardcoded_debug_account_DEAD_CODE`) | 0 |
+
+Failures are almost all addresses that fell inside another, larger
+function's body once disassembly ran (dense thunk clusters, or a bank's
+function list containing several entries Ghidra itself had already
+folded into one larger function) — not evidence of mis-seeded code vs.
+data; bank 7's high failure count in particular comes from large runs of
+adjacent small case-handler-style functions (`caseD_0`, `caseD_92`, …)
+where disassembling the first of a cluster already covers several of the
+following seed addresses. Banks 9-16, 18, and 19 were deliberately left
+at zero seeded functions — Rounds 15/21/22 already established these are
+gzip/PNG/HTML-template data banks with no real executable code, so
+seeding functions there would be the "code marked where there's only
+data" mistake in the other direction. Final tally: 769 functions across
+`CODE` (bank 0, 323, unchanged) + the 19 overlays (446 new).
+
+Did not attempt to chase the Round 22 dead-call mystery further this
+round (whether `FUN_CODE_8e5d` is itself unreachable, or whether a live
+twin of it exists) — the overlay program now exists for that
+investigation to resume in, but resuming it is a separate task.
 
 ## Reproducing this
 

@@ -181,6 +181,16 @@ this project (the infra session, or having the unit in hand).
   site is itself unreachable dead code (consistent with everything else
   found so far) or there's a second, live version of this mechanism
   elsewhere is unresolved. See `GHIDRA-NOTES.md` Round 22.
+- **Unified overlay-based Ghidra program built** (Round 24): COMMON + bank
+  0 as real memory, banks 1-19 as 19 overlay blocks in one program, each
+  byte-verified against the already-carved per-bank images. 446 bank-region
+  functions seeded from the standalone programs' own verified analyses (769
+  total with bank 0). Lets a manually-decoded cross-bank reference (like the
+  bank0→bank4 pointer above) be recorded as one navigable artifact instead
+  of split across 20 programs — but the MCP bridge's own address parser
+  doesn't know about Ghidra overlay spaces, so querying it needs
+  `run_script_inline`, not the standard decompile/xref tools. See
+  `GHIDRA-NOTES.md` Round 24.
 
 ## 3. Management protocol & library — [`NSDP-PROTOCOL.md`](NSDP-PROTOCOL.md), [`LIBRARY.md`](LIBRARY.md), [`WEBUI-AUTH.md`](WEBUI-AUTH.md)
 
