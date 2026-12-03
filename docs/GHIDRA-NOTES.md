@@ -3269,12 +3269,25 @@ pad in this firmware converges on.** There is no evidence left, once
 traced this way, that any interrupt vector does real TCP/HTTP/NSDP
 protocol work. This revises Round 26's "the one vector reaching real
 feature code" — it doesn't, once you don't stop at the decompiler's
-first fabricated-looking call signature and keep walking. (One honestly
-unresolved detail, not glossed over: Ghidra itself flags an instruction
-overlap at `CODE:3106`-`3108` — a `DJNZ` at `0x3175` branches into the
-middle of the `LCALL 0x2460` there — not re-analyzed byte-by-byte this
-round; everything above holds regardless of how that specific overlap
-resolves, since it's on the *other*, non-taken-in-this-trace branch.)
+first fabricated-looking call signature and keep walking.
+
+**The one loose end Ghidra itself flagged turned out to be resolvable
+by hand, not a real gap.** Ghidra marks an instruction overlap at
+`CODE:3106`-`3108`: a `DJNZ R3,0x3107` at `0x3175` branches into the
+*middle* of the `LCALL 0x2460` sitting there. Worked it out directly
+from the opcode bytes rather than leaving it as "unresolved": `LCALL`
+encodes as `0x12`,`0x24`,`0x60` (opcode, addr-hi, addr-lo, since the
+target is `0x2460`); entering at byte 2 (`0x24`) decodes under the
+standard MCS-51 opcode map as `ADD A,#data` with operand `0x60` —
+`"ADD A,#0x60"`, a 2-byte instruction spanning the exact same
+`3107`-`3108` range. Both the straight-line path (call, eventually
+return) and the `DJNZ`-taken path (inline `ADD`) land at the identical
+next instruction, `CODE:3109`. This is a deliberate 8051 code-size trick
+— reusing one call's address-immediate bytes as a different
+instruction's opcode-plus-operand depending on entry point — not a
+disassembly bug, and it doesn't change anything above: both paths still
+only differ by whatever the accumulator holds going into `3109`, not by
+which function ultimately gets reached.
 
 **This also sharpens, rather than contradicts, the standing "data-driven
 dispatch" conclusion**: if no interrupt vector does real protocol work,
@@ -3292,8 +3305,9 @@ renamed `FUN_CODE_2fc8` → `reset_interrupts_and_serial_baud`,
 `FUN_CODE_3141` → `stub_reads_txflg_ignores_fake_args`, `FUN_CODE_307b`
 → `ie1_gate_dead_falls_to_baud_reset`, `FUN_CODE_30f7` →
 `ie1_vector_handler_mostly_vestigial`, each with a plate comment
-recording the real finding; flagged the `CODE:3106` overlap with a
-disassembly comment. Separately corrected a mistake from Round 37/41's
+recording the real finding; the `CODE:3106` overlap carries a
+disassembly comment recording its resolution (above), not just the
+flag. Separately corrected a mistake from Round 37/41's
 own tooling: an earlier `disassemble_bytes` call on `common_bank2.bin.0`
 (the `v15` carve) had force-disassembled part of the CGI/UPnP
 string-literal pool as code — retyped `/switch_discovery.cgi` and
