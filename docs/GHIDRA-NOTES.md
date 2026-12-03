@@ -3727,6 +3727,41 @@ with, which matters for anyone reading a `MOV DPTR,#<addr>; LJMP
 it always means "prints a fixed string" — check which landing address
 before assuming either way.
 
+## Round 51 — banks 8 and 9: a settled dead end re-labeled, and a found pattern of near-duplicate "config fallback" functions
+
+Surveyed the two smallest banks still carrying old `FUN_CODE_*` names.
+`common_bank9.bin` (2 functions) and `common_bank8.bin` (54) both have
+their `CODE:8000` entry point already named from an earlier session
+(`bank9_entry_field_merge`, `bank8_entry_init_defaults`) with the
+dispatcher question already settled for them ("every bank's entry
+point found no callers", recorded ~30 rounds ago). Re-confirmed rather
+than re-litigated: `CODE:8fe0` (bank 9), which decompiles with the same
+`Could not recover jumptable... too many branches` tell, was already
+diagnosed as Keil carry-propagation arithmetic misread as SFR writes,
+not a dispatcher — the label existed in the write-up but hadn't been
+applied to this particular program instance, so applied it now
+(`NOT_a_dispatcher_keil_carry_arith`).
+
+**New in bank 8**: found a family of near-duplicate functions sharing
+one unmistakable shape — a nested "try config profile A, else B, else
+C, else D" fallback chain (`config_profile_fallback_chain_then_table_search`
+at `CODE:9e47`, and an exact duplicate `config_profile_fallback_chain_duplicate`
+at `CODE:f11f`), each tier writing a different set of XDATA offsets
+through the confirmed `NOP`-sled aliases `266c`/`26bb`/`2cd1`, falling
+through at the end into a 64-iteration (`0x40`) table-search loop
+(`table_entry_search_or_update`, `CODE:82fa`, and its own near-duplicate
+`shared_cleanup_tail_duplicate_a` at `CODE:d2c7`) that reads like a
+MAC-address or port/VLAN table lookup. The fallback *shape* is real
+source-level structure (someone wrote "try several configs in order"),
+but since every profile-attempt call goes through already-confirmed
+dead aliases, the actual runtime behavior is almost certainly "always
+fall through to the last branch" — flagged honestly in the comments
+rather than written up as working retry logic. One loose thread not
+resolved: whether `FUN_CODE_2684`/`FUN_CODE_2396`'s apparent
+real-looking argument/return-value usage in the table-search tail is
+itself another instance of the decompiler-fabricated-signature mirage,
+riding on top of otherwise-real array logic — noted, not settled.
+
 ## Reproducing this
 
 ```powershell
