@@ -3957,6 +3957,55 @@ nothing meaningful at runtime. Not chasing the exact keyword strings
 further on this basis — there's no working dispatch target to connect
 them to even if decoded.
 
+## Round 59 — exhaustively enumerating every way to write SFR 0x96: only six places exist, none of them switch-and-stay
+
+Took a step back from chasing individual callers and asked a more
+basic structural question: **every possible instruction encoding that
+can write the bank-select SFR (`0x96`) — how many places in this
+firmware use any of them, and what do they actually do?** This hadn't
+been done exhaustively before; Round 10 established the 29-entry stub
+table is unused, but didn't enumerate every *other* way to write that
+register.
+
+Checked every 8051 instruction form that can target a direct SFR
+address, as raw byte patterns across `common_bank2/3/6/7.bin`:
+- `MOV 0x96,#imm` (`75 96 xx`): only the 29 stub-table entries
+  (`CODE:0103`-`0253`, confirmed unused, Round 10) and the `TF2`/`EXF2`
+  vector's one-time `MOV 0x96,#3` (Round 26). Identical set of hits in
+  every bank checked, confirming (again) these are all in shared
+  `COMMON`.
+- `MOV 0x96,A` (`f5 96`): only the four `bank_read_far_byte/word/3byte/
+  4byte` helpers (Round 10/46) — each switches, reads a constant via
+  `MOVC`, and switches back before returning. Identical in every bank.
+- `MOV 0x96,Rn` for every `n` (`88 96` through `8f 96`): exactly one
+  hit anywhere, `8f 96` at `CODE:0006` — `bank_select_from_R7`, the
+  tiny already-known helper sitting in `IE0`'s vector slack (Round 26).
+  Exhaustive raw-byte search for any caller (`LCALL`/page-relative
+  `AJMP`/`ACALL` to `0x0006`) found none.
+
+**This is a complete enumeration, not a sample: every instruction form
+capable of writing this register has now been accounted for, in every
+bank this project has access to, and none of them constitute a live
+"switch to bank N and start executing its code" mechanism.** Every hit
+either never runs (the stub table, `bank_select_from_R7`) or switches
+only to read a constant and immediately switches back (the four
+`bank_read_far_*` helpers) or runs exactly once at boot to a hardcoded
+default (`TF2`/`EXF2`'s `#3`).
+
+**Open tension, flagged rather than resolved**: if nothing in this
+image ever switches to a bank and *stays* there to run its code, and
+the `TF2`/`EXF2` default is bank 3, how does the live device actually
+serve working HTTP content out of the CGI table this project located
+in bank 2 (Round 7, on the `1.6.0.25` image specifically)? Possible
+explanations not yet checked: bank numbering for the httpd/CGI logic
+may differ on the live device's actual firmware (`1.6.0.6`, a different
+build than `1.6.0.25`); the real content-serving code might actually
+live in bank 3 itself under a numbering this project hasn't
+cross-checked; or there's a genuinely hardware-level (not CPU-software)
+bank-selection path this project has no visibility into from static
+analysis. Worth a dedicated round of its own rather than guessed at
+here.
+
 ## Reproducing this
 
 ```powershell
