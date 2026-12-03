@@ -3189,6 +3189,43 @@ this level without decompiling actual code logic, which Round 37/39
 already showed hits the same static-dispatch wall as everywhere else
 in this firmware.
 
+## Round 41 — tried emulation to resolve the dispatcher; blocked by the MCP tool itself, not the firmware
+
+`FINDINGS.md`'s dispatcher row has named "an emulation-based cross-bank
+call-graph pass" as the one static-analysis-adjacent approach never
+attempted, since Round 11. The `ghidra-mcp` bridge exposes
+`emulate_function` (single-function emulation with controlled
+register/memory inputs), so tried it against the `IE1` handler
+(`CODE:30f7`, bank 3 — the one confirmed hardware-triggered entry point
+into feature code, Round 26) on `common_bank3.bin`, the already fully
+analyzed COMMON+bank-3 program (995 functions) from this project's main
+`1.6.0.25` pass.
+
+**Blocked before it ever reaches the firmware's own code.** Every call —
+with empty registers/memory, with an explicit `SP` override, even
+`dry_run:true` against a trivial 3-instruction function
+(`FUN_CODE_3141`, already fully understood) on a completely different
+program — fails identically: `"Emulation failed: Offset must be between
+0x0 and 0xffff, got 0x7fff0000 instead!"`. `0x7fff0000` isn't a value
+this project supplied anywhere; it's consistent with the generic
+emulation harness defaulting to a 32-bit-style stack/scratch region (a
+common convention for x86/ARM targets) that doesn't fit the 8051's
+16-bit `CODE`/8-bit `INTMEM` address spaces at all, and nothing exposed
+through `emulate_function`'s `registers`/`memory` parameters overrides
+it. This reproduces across two different programs and addresses with no
+variation in the error, which rules out a program-specific or
+address-specific cause — it's the tool's own default stack setup being
+architecture-incompatible with this 8-bit target, not anything about
+this firmware.
+
+**This closes off `emulate_function` specifically, not emulation as an
+approach.** `FINDINGS.md`'s standing recommendation still applies, but
+resolving the dispatcher by emulation now looks like it needs either a
+different Ghidra MCP emulation entry point (if one exists that doesn't
+hit this default), a hand-rolled 8051 instruction-level emulator outside
+Ghidra entirely, or real-hardware tracing — not this tool as currently
+exposed.
+
 ## Reproducing this
 
 ```powershell
