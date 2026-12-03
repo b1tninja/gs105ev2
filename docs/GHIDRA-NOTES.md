@@ -4006,6 +4006,36 @@ bank-selection path this project has no visibility into from static
 analysis. Worth a dedicated round of its own rather than guessed at
 here.
 
+## Round 60 — testing a unifying hypothesis for Round 59's tension: it doesn't hold up either
+
+Tried to resolve Round 59's open tension (nothing switches banks to
+*execute* foreign code, yet the live device serves HTTP content out of
+a banked CGI table) with a specific, testable hypothesis: maybe the
+real httpd logic lives entirely in `COMMON`, and reaches banked
+*data* (the CGI table, templates) via the four `bank_read_far_byte/
+word/3byte/4byte` helpers (switch, `MOVC` read, switch back) — meaning
+nothing ever needs to execute in-bank, only read from it, which would
+fully explain Round 59's result.
+
+**Checked it directly rather than left it as a plausible story**:
+searched for any `LCALL` to any of the four `bank_read_far_*` helpers
+— raw bytes, across `common_bank2/3/4/6/7.bin` — and found **zero**.
+Not one caller, anywhere checked, for any of the four. This rules the
+hypothesis out as stated: there's no confirmed path connecting
+`COMMON`-resident logic to banked data via this mechanism either.
+
+**Net effect: Round 59's tension stays open, and the search space has
+narrowed further, not widened.** This project has now exhaustively
+checked, with zero hits each time: every direct call to the CGI table
+and its immediate neighbors (Rounds 11-23, 45), every encoding of a
+bank-select SFR write (Round 59), and now every caller of the generic
+cross-bank data-read helpers (this round). Static analysis has been
+run against essentially every structural angle this project has been
+able to name. The standing recommendation — real-hardware tracing or
+an emulation-based approach — isn't a shrug at this point; it's the
+only remaining category of approach this project hasn't tried, after
+60 rounds of exhausting the others.
+
 ## Reproducing this
 
 ```powershell
