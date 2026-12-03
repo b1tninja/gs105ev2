@@ -3787,6 +3787,28 @@ into `2396`/`266c`/`2684`). Nothing new enough to write up at length
 this round; recorded here so a future pass knows this ground has been
 walked rather than re-sampling blind.
 
+## Round 53 — the interrupt-priority SFR pattern recurs in bank 6 too
+
+Kept sampling bank 6's own (`>=0x8000`) functions after Round 52's
+quick pass, rather than stopping at the first few thin wrappers.
+`CODE:5d6b` (renamed `intr_priority_sfr_write_and_spinwait`) writes
+SFRs `0xb5`-`0xb7` (the `IPH0` extended-interrupt-priority region) and
+ends in a genuine busy-wait — `MOV A,0xb7; JNZ <self>` — spinning until
+that register clears. This is the **exact same shape** as
+`intr_priority_sfr_cfg_real_branch` (`CODE:61e2` in bank 3, Round 43),
+reached here via `CODE:5d1b` (renamed `port_index_compute_then_intr_cfg`),
+which computes a port index with the same bit-shift idiom seen in
+bank 3's `port_table_init_and_intr_priority_cfg` before handing off.
+
+**This confirms the interrupt-priority configuration sequence isn't a
+one-off** — it recurs across at least banks 3 and 6, consistent with
+each bank carrying its own copy of a per-port interrupt-priority setup
+routine (plausible for a per-port register block on a 5-port switch).
+Still no static caller found for either copy — same standing result —
+but finding the identical pattern twice, independently, in different
+banks makes it much more likely this is genuine, intentional,
+recurring firmware logic rather than an isolated oddity.
+
 ## Reproducing this
 
 ```powershell
