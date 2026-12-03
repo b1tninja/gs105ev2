@@ -2489,21 +2489,51 @@ that routine being a genuinely shared "end of hardware operation"
 epilogue used by timer, serial, *and* NIC handling alike, not something
 specific to any one of them.
 
-**Where the trail runs out this round**: `FUN_CODE_cf56`'s two callers
-(`CODE:be16`, `CODE:bea0`, both in bank 0) load the generic far-pointer
-convention (`MOV R3,#0x85` = bank 5 tag, `MOV R2/R1,#hi/lo`) immediately
-before tail-jumping to `cf56` — the exact idiom Round 22 was fooled by
-and Round 25 corrected. Given `cf56`'s own decompiled signature only
-uses two parameters (a pointer and a char), **this needs the same
-callee-first verification before trusting it as a real far-pointer
-call** — not done yet this round. `FUN_CODE_b6be`'s one caller
+**Where the trail runs out this round**: `FUN_CODE_b6be`'s one caller
 (`CODE:3261`, bank 3/common) is the same orphaned call sequence Round
 26 found adjacent to (but not actually connected to) the `IE1` handler
 — still has no caller of its own. The NIC port registers are now a
 solid, confirmed architectural fact; tracing a complete path from
 "frame arrives" through these ports to "CGI table lookup" is not
-finished, and the next concrete step is verifying `cf56`'s real
-parameter convention the way `FUN_CODE_3141` was checked in Round 28.
+finished.
+
+## Round 29 (continued) — `cf56`'s far-pointer-looking callers verified as a third mirage
+
+Picked up the flagged item immediately: disassembled `FUN_CODE_cf56`
+at its own entry (not through a call site) to see which actual
+registers its first instructions consume. The answer: `ANL 0xf5,#0x83`
+(the `TXFLG` clear, needs no register), then `CLR A; MOVX @DPTR,A`
+(the `*param_1 = 0` from the decompile — **consumes `DPTR`**, set by
+*whoever* calls in, not by `cf56` itself), then `MOV A,R7; MOV B,#0x1f;
+MUL AB...` (the `param_2 * 0x1f` arithmetic — **consumes `R7`**, not
+`R3`). **`cf56`'s real parameter convention is `DPTR` (pointer) + `R7`
+(byte), not `R3:R2:R1` (tag:hi:lo).**
+
+Checked the caller's immediately preceding instructions (`CODE:bdf0`-
+`be16`, already captured this round): the last thing before `MOV
+R3,#0x85; MOV R2,#0x49; MOV R1,#0xc0; LJMP 0xcf56` is an `LCALL 0x26bb`
+— `reset_interrupts_and_serial_baud`'s family, confirmed (Round 25) to
+leave `DPTR` and `R7` in whatever state they were already in, not set
+them meaningfully. **Neither this call site nor its sibling at
+`CODE:bea0` sets `DPTR` or `R7` before jumping to `cf56`; both only
+load `R3`/`R2`/`R1`, which `cf56` never reads.** This is the same
+false pattern Rounds 22 and 25 found, now confirmed a third time at a
+third, independent location: the `MOV R3,#tag; MOV R2,#hi; MOV
+R1,#lo` instruction sequence keeps showing up at call sites into
+functions that don't consume those registers at all. Whatever `cf56`
+actually does when properly invoked (with real `DPTR`/`R7` values) is
+real and meaningful; what these two specific call sites pass into it
+is not.
+
+**The pattern is now well-established enough to state as a standing
+rule for this project, not a one-off correction each time**: `MOV
+R3,#tag; MOV R2,#hi; MOV R1,#lo` immediately before a call is *never*
+sufficient evidence of a real far-pointer call on its own. It must be
+checked against the callee's own, independently-disassembled entry
+instructions every time, because this exact idiom has now been found
+attached to three unrelated real functions (the dead-zone NOP-sled
+family, `copy_fixed_string_fragment`'s real thunk table, and now
+`cf56`) where only one of the three actually uses it.
 
 ## Reproducing this
 
