@@ -3652,6 +3652,46 @@ plausible-looking setup followed by a jump into one of a small, known
 set of shared landing points, and check which one before assuming the
 setup's purpose from context alone.
 
+## Round 49 — bank 5 (UPnP): a real code/data markup bug caught and fixed
+
+Moved to `common_bank5.bin`, the bank already known (Round 35, and an
+earlier pre-session pass that left the label
+`upnp_igd_description_xml_template` at `CODE:8100`) to carry the UPnP
+device-description XML and SSDP headers. The label was right about
+where the data starts, but something — this session's own earlier
+`disassemble_bytes` habit, or a prior auto-analysis pass — had also
+force-disassembled large stretches of that same data as 8051
+instructions, creating a cluster of bogus functions (`810d`, `8120`,
+`812d`, `812e`, `8138`, `8139`, `813c`, `836c`, `8372`) whose
+"decompiled" bodies included a `Could not recover jumptable... Too
+many branches` warning and nonsensical XOR'd-parameter logic — exactly
+the kind of self-inconsistent output that should be read as "this
+isn't real code" rather than written up as a finding.
+
+**Verified directly against the raw bytes before touching anything**:
+read `CODE:8100`-`0x8512` as plain memory, confirmed it's entirely
+printable text — the full UPnP IGD XML template (`modelNumber`,
+`modelURL`, `serialNumber`, `UDN`, `presentationURL`,
+`firmwareVersion`, `macAddress`, `subMask`) followed directly by the
+SSDP response headers (`CACHE-CONTROL`, `EXT`, `LOCATION`, `SERVER`,
+`ST`, `USN`, `BOOTID.UPNP.ORG`, `CONFIGID.UPNP.ORG`) — one continuous
+768-byte data block, no code interleaved anywhere in it.
+
+**Fixed it rather than just noting it**: deleted all nine bogus
+functions (`delete_function`), retyped the whole span as `char[768]`
+at `CODE:8100`, and left a comment explaining what happened and
+warning against re-disassembling the range. Checked the neighboring
+address that looked similar (`CODE:9280`) against raw bytes too —
+that one really is code (non-printable bytes, a real far-pointer call
+into bank 6 that dead-ends the usual way) — renamed accordingly
+(`farptr_call_bank6_dead_end`) rather than assumed bad by association.
+
+This is the same class of mistake Round 42 already caught once in
+bank 2's CGI string pool — worth remembering as a standing checklist
+item before trusting any decompile with a "too many branches" or
+"removing unreachable block" warning near a known string/data table:
+read the raw bytes first.
+
 ## Reproducing this
 
 ```powershell
