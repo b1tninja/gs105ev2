@@ -41,8 +41,9 @@ flowchart TD
     R24["Round 24<br/>Unified Ghidra overlay program built:<br/>COMMON+bank0 real, banks 1-19 as<br/>overlay blocks, 446 functions seeded<br/>from the verified per-bank analyses"]:::open
     R25["Round 25<br/>Round 22's cross-bank pointer RETRACTED;<br/>bigger finding: Round 13's &quot;dead zone&quot; is<br/>actually one of bank 0's most-called<br/>routines (reset_interrupts_and_serial_baud)"]:::open
     R26["Round 26<br/>Real 8052 interrupt vector table confirmed;<br/>IE1 handler (FUN_CODE_30f7) decompiled --<br/>Round 12's Set-Cookie lead stays open<br/>(proximity to it was a false connection)"]:::open
+    R27to30["Rounds 27-30<br/>NIC datapath confirmed via datasheet +<br/>real FIFO SFRs (RXDAT/TXDAT @0xE2-F7);<br/>every reachable hardware-status function<br/>checked is real code with NO static caller --<br/>a consistent, converging result, not a gap"]:::deadend
 
-    R1 --> R2 --> R3 --> R4 --> R5 --> R6 --> R7 --> R8 --> R9 --> R10 --> R11 --> R12 --> R13 --> R14 --> R15 --> R16 --> R17 --> R18 --> R19 --> R20 --> R21 --> R22 --> R23 --> R24 --> R25 --> R26
+    R1 --> R2 --> R3 --> R4 --> R5 --> R6 --> R7 --> R8 --> R9 --> R10 --> R11 --> R12 --> R13 --> R14 --> R15 --> R16 --> R17 --> R18 --> R19 --> R20 --> R21 --> R22 --> R23 --> R24 --> R25 --> R26 --> R27to30
 ```
 
 Green = confirmed finding. Yellow = blocked, resumed later. Red = a lead
@@ -2570,6 +2571,48 @@ remains open that hasn't already been tried; the dispatcher search's
 status is unchanged from `FINDINGS.md`'s standing conclusion — reachable
 only through real-hardware tracing or an emulation-based cross-bank
 call-graph pass, neither of which this project has attempted.
+
+## Round 30 — one more real hardware check, same consistent result
+
+Tried one genuinely fresh angle before accepting the Round 29 status
+check: `HIFLG` (`0xE8`, Host Interface Flag — bit-addressable, unlike
+`RXFLG`/`TXFLG`) looked like a plausible candidate for a *polled* flag
+a main loop might check, rather than routing through a hardware vector
+at all. Searching for direct accesses found one real hit: `JB
+0xe8,0x55a5` at `CODE:559a`, inside `FUN_CODE_5596`. (Two other
+apparent hits were false positives from a too-short byte pattern
+matching the tail bytes of an unrelated 3-byte `LCALL` operand — caught
+by checking `getInstructionAt` directly rather than trusting the
+byte-search result alone.)
+
+**`FUN_CODE_5596` is real, genuine hardware-status code** — it reads
+`HIFLG` bit 0 and `FIFLG` bit 0 (both real bit-test instructions, not
+decompiler artifacts) and branches on them. It also contains **eleven
+separate calls to `FUN_CODE_3141`** with fabricated multi-argument
+signatures (`FUN_CODE_3141(param_2,BANK0_R6,0x12,0xb)` and ten more) —
+yet another instance of the Round 28 mirage, now confirmed so
+pervasive that essentially every "generic field setter" call pattern
+in this firmware involving `FUN_CODE_3141` is one. And `FUN_CODE_5596`
+itself has **no caller** (`get_xrefs_to` → nothing).
+
+**This is the same result as every other real NIC/hardware-status
+function checked this session**: genuinely real code, reading genuinely
+real hardware flags, with no static caller anywhere in the firmware.
+The consistency across independent checks — `FUN_CODE_b6be` (`RXCON`),
+`FUN_CODE_5596` (`HIFLG`/`FIFLG`), and the orphaned `CODE:3252` sequence
+(Round 26) — is itself now a meaningful result, not just one more dead
+end: it's strong evidence that **the mechanism connecting hardware
+events to their handlers in this firmware is not a static call at all**
+— consistent with Round 11's original "data-driven generic-pointer tag
+read" hypothesis, which this project has never been able to verify
+because it requires either reading a runtime-computed call target (not
+visible to static analysis) or watching the chip actually execute. At
+this point the static-analysis search has been tried from every angle
+this project has found — bank-select mechanisms, interrupt vectors, the
+NIC's register interface, and now a polled-flag check — and converges
+on the same answer each time. Continuing to search for a static call
+site is not expected to succeed; a real resolution needs hardware
+access or emulation, both still blocked as recorded in `FINDINGS.md`.
 
 ## Reproducing this
 
