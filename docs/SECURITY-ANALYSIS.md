@@ -121,7 +121,14 @@ These are properties of the design, not bugs awaiting a fix.
    credentials in cleartext exists and is reachable on a production
    device**, gating access to the MAC-provisioning page — exactly the
    shape of a backdoor, now with live confirmation rather than a single
-   static call site's worth of evidence.
+   static call site's worth of evidence. **Also confirmed directly in
+   1.6.0.6's own firmware bytes** (not inferred from 1.6.0.25 by
+   similarity): `login.cgi`, `produce_burn.cgi`, `loginhidden.cgi`, and
+   `device_reboot.cgi` are literal strings clustered in bank 2 of the
+   exact firmware the live switch runs, and `"Admin1NtgrDebugUser"` sits
+   in bank 20 alongside `"login.css"`/`"hiddenPage"` — the same bank that
+   holds this build's login/hidden-login page template. See
+   `GHIDRA-NOTES.md` Round 31 (continued).
 
 **Realistic attacker.** Everything above is exploitable only by someone who can
 reach the management IP or see its traffic, which in practice means being on the

@@ -21,7 +21,7 @@ flowchart TD
     PROTO["3. Protocol & library<br/>NSDP reimplemented, unit-tested<br/>NSDP discovery CONFIRMED gone on 1.6.0.6<br/>(Round 31, live); reads/writes still<br/>unverified against hardware via NSDP<br/>UPnP/SSDP client added, unverified"]
     SEC["4. Security posture<br/>known CVEs patched by 1.6.0.25<br/>mgmt-plane design weak by nature<br/>+ hidden debug login CONFIRMED LIVE,<br/>plaintext password, Round 31"]
     VLAN["5. VLAN isolation plan<br/>drafted -- blocked on infra answers"]
-    LIVE["6. Live switch<br/>FOUND, 192.168.1.73, fw 1.6.0.6<br/>(Round 31) -- read-only HTTP probing<br/>only so far, no NSDP reply, no writes"]
+    LIVE["6. Live switch<br/>FOUND, 192.168.1.73, fw 1.6.0.6<br/>(Round 31) -- read-only HTTP probing<br/>only so far, no NSDP reply, no writes.<br/>1.6.0.6 carved + byte-compared to<br/>1.6.0.25: same codebase, confirmed"]
 
     DEV --> FW
     FW --> PROTO

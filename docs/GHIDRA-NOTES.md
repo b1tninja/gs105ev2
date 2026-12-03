@@ -2678,6 +2678,61 @@ against (`discover`/`get_info`/etc. — though NSDP discovery itself is
 confirmed gone on this firmware, so those calls will need `device_ip`
 set directly rather than relying on broadcast).
 
+## Round 31 (continued) — carving 1.6.0.6 itself, and every architectural finding transfers
+
+Extracted 1.6.0.6's payload the same way as every prior firmware
+(`tools/fw_header.py` confirms the same 20-byte header format, magic,
+and marker). **This build is bigger**: 819,444-byte payload vs.
+1.6.0.25's 682,856 — common (32 KB) + 24 full 32 KB banks + a 244-byte
+partial bank 24, so **25 banks (0-24) instead of 20**. Imported
+`common` + bank 0 into Ghidra the same way as the very first round of
+this project.
+
+**Byte-for-byte comparison of the reset/vector/boot region against
+1.6.0.25 (read directly, not decompiled, to avoid any inference):**
+
+| Region | 1.6.0.25 | 1.6.0.6 | Same? |
+| --- | --- | --- | --- |
+| `RST@0x0000` | `LJMP 0x1016` | `LJMP 0x1016` | **identical** |
+| `IE0@0x0003` | `LJMP 0x1009` | `LJMP 0x1009` | **identical** |
+| `CODE:0006` | `MOV 0x96,R7; RET` (`bank_select_from_R7`) | `MOV 0x96,R7; RET` | **identical** |
+| `CODE:0009` | `RETI` | `RETI` | **identical** |
+| `TF0@0x000B` | `LJMP 0x2ec9` | `LJMP 0x2e4b` | same shape, target shifted ~0x7e bytes |
+| `IE1@0x0013` | `LJMP 0x30f7` | `LJMP 0x3076` | same shape, target shifted ~0x81 bytes |
+| `CODE:0022`-`002a` | `MOV 0x81,#0x7f; MOV 0xb9,#0; MOV 0xba,#0x80` | identical bytes | **identical** |
+| `TF2/EXF2@0x002B` | `MOV 0x96,#3; LJMP 0x105a` | `MOV 0x96,#3; LJMP 0x105a` | **identical, including the target address** |
+| `CODE:0031` | `LJMP 0x3180` | `LJMP 0x30fc` | same shape, target shifted |
+| `CODE:0034`+ | `CLR A; MOVC A,@A+DPTR...` | identical opening bytes | **identical** |
+| Bank-select stub table `CODE:0100`+ | `MOV 0xbb,0x96; MOV 0x96,#3; ACALL 0x025c; MOV 0x96,0xbb; RET` (12 bytes/entry) | byte-for-byte identical, same `ACALL 0x025c` target | **identical** |
+
+**Conclusion: this is the same compiled codebase, re-linked with a
+different bank/content mix, not a different architecture.** Every
+Round 25/26 finding (the real bank-select mechanism being `TF2`'s
+`MOV 0x96,#3; LJMP 0x105a`, the bank-select trampoline table being
+real-but-generically-unused scaffolding, `bank_select_from_R7` sitting
+in `IE0`'s vector slack) transfers directly to the firmware actually
+running on the live switch, at high confidence, without needing to
+redo all 30 rounds of verification from scratch — confirmed by reading
+the bytes directly rather than assuming similarity.
+
+**Cross-checked the live-device findings from this round's first half
+against 1.6.0.6's own raw bytes** (not Ghidra, just a literal search of
+the extracted payload): `login.cgi`, `produce_burn.cgi`,
+`loginhidden.cgi`, and `device_reboot.cgi` are all literal strings
+clustered together in **bank 2** — the same bank number Round 7
+originally found the CGI table in, in a completely different firmware
+build. `"Admin1NtgrDebugUser"` is a real, firmware-embedded string in
+**bank 20**, sitting inline inside executable code bytes (the same
+"string embedded right after/inside a call sequence" shape Round 22
+found in 1.6.0.25's bank 17) — and bank 20 also contains the literal
+strings `"login.css"` and `"hiddenPage"` (the exact CSS class the live
+`loginhidden.cgi` response uses), confirming bank 20 is this build's
+login/hidden-login page bank, playing the same role 1.6.0.25's bank 17
+played. **The hidden debug login path, and the string next to it, are
+not something this project inferred or guessed at — they are
+confirmed, by direct byte search, to be compiled into the exact
+firmware running on the live switch.**
+
 ## Reproducing this
 
 ```powershell
