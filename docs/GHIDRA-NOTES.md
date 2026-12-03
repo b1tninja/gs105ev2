@@ -539,7 +539,7 @@ traced** — this is a data finding, not a call-graph one.
 
 ```mermaid
 flowchart TD
-    FRAME["Ethernet frame arrives via the<br/>RTL8367N switch core's NIC datapath<br/>(datasheet S9.17, Round 27) --<br/>12 KB of 8051 XDATA is a dedicated<br/>NIC buffer, exact range not yet found"]
+    FRAME["Ethernet frame arrives via the<br/>RTL8367N switch core's NIC datapath<br/>(datasheet S9.17, Round 27) --<br/>12 KB of 8051 XDATA is a dedicated<br/>NIC buffer; exact range SEARCHED FOR<br/>AND NOT FOUND (Round 28) -- the<br/>0x5410-0x56ff region self_mac reads<br/>from is real but NOT confirmed to be it"]
     FRAME -->|"hardware interrupt<br/>CONFIRMED, Round 26"| IE1["IE1 vector, CODE:0x0013<br/>-> FUN_CODE_30f7 (bank 3, common)<br/>TCP/protocol-state init +<br/>Timer-0 rearm -- decompiled"]
     IE1 -.->|"UNTRACED -- the open thread,<br/>Round 26/27"| PARSE["HTTP request parsing<br/>(location unknown)"]
     PARSE -.->|"untraced"| DISP["httpd request dispatcher<br/>(location unknown)"]
@@ -2398,6 +2398,54 @@ range (not given in the datasheet) requires its own investigation —
 likely by finding where the already-confirmed `IE1` handler's `TCP`
 work reads/writes XDATA, since that's the one piece of code already
 proven to run on frame arrival.
+
+## Round 28 — looking for the NIC buffer; a second decompiler mirage caught, and an honest non-result
+
+Started from `FUN_CODE_30f7`'s own XDATA writes. Its decompile showed
+repeated calls shaped like `FUN_CODE_3141(value_hi, value_lo,
+structure_id, field_offset)`, which looked exactly like a "write this
+value into this structure slot" pattern — tempting to read as evidence
+of a TCP-connection-state table indexed by `0x12`/`0x13`/`0x1a`.
+**Checked it the way Round 25 taught to: decompiled `FUN_CODE_3141` on
+its own, not through the call site.** Its real, 4-byte body is `MOV
+R0,0xf5; MOV A,R0; RET` — it just reads the `TXFLG` (transmit-flag)
+SFR and returns, taking no parameters at all. The 4-argument call
+signature was, again, a decompiler-fabricated artifact built from
+leftover register state at the call site, not evidence of a real
+parameter-passing convention. Caught before being written up as a
+finding — the same mistake Round 25 made once already, this time
+avoided.
+
+**Looked for the real `0x1700` writes instead** (confirmed via raw
+`MOV DPTR,#0x1700; MOVX @DPTR,A` instructions in `FUN_CODE_30f7`'s own
+disassembly, not decompiler output) and searched the whole firmware for
+every occurrence of that exact instruction. It's **used in common and
+in banks 1, 2, 3, 4, 6, and 8 — 85+ times** — far too universal to be a
+specific-purpose buffer. This is almost certainly Keil C51's
+shared/reused XDATA parameter-and-local-variable overlay area (the
+"compiler stack" the decompiler elsewhere calls `in_stack_...`), used
+by any function whose parameter count exceeds available registers —
+not the NIC buffer.
+
+**Scanned every already-disassembled instruction's operands for values
+in `0x5400`-`0x5700`** (the range the self_mac field-validation loop
+from Round 25/26 reads submitted characters from) across every bank: 50
+distinct addresses, spanning exactly `0x5410`-`0x56ff` (751 bytes).
+This is a real, concrete, bounded structure — not 12 KB — most likely a
+parsed-request-fields or per-connection working area the HTTP code
+reads from, rather than the raw incoming Ethernet frame itself.
+
+**Honest result: the literal 12 KB NIC frame buffer was not located
+this round.** No code touching a contiguous ~12 KB XDATA span (the size
+the datasheet gives) was found by any of these checks, and nothing in
+the datasheet gives its address. What *was* found — the 751-byte
+`0x5410`-`0x56ff` cluster — is real and worth keeping, but it should be
+described as "a request-field working area the self_mac validator
+reads," not as "the NIC buffer," until something ties it to the raw
+frame data directly (e.g. finding code that copies straight from a
+MAC/PHY-facing register or FIFO into this range). Flagging the
+distinction explicitly so a future round doesn't repeat Round 22's
+mistake of treating a plausible-sounding but unconfirmed label as fact.
 
 ## Reproducing this
 
