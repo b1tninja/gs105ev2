@@ -39,8 +39,9 @@ flowchart TD
     R22["Round 22<br/>Banks 10-19 carved in one pass:<br/>all 11 gzip'd assets + 24 PNGs found<br/>and named, every settings page's HTML<br/>template found, a hardcoded debug-account<br/>string found (likely dead), no dispatcher"]:::open
     R23["Round 23<br/>Confirmed by arithmetic: bank 19 was<br/>the last one -- the 682,856-byte payload<br/>has 0 bytes left for bank 20. Every byte<br/>of this firmware image is now carved"]:::done
     R24["Round 24<br/>Unified Ghidra overlay program built:<br/>COMMON+bank0 real, banks 1-19 as<br/>overlay blocks, 446 functions seeded<br/>from the verified per-bank analyses"]:::open
+    R25["Round 25<br/>Round 22's cross-bank pointer finding<br/>RETRACTED: the call target ignores its<br/>registers -- it's a reused baud-rate-reset<br/>NOP sled, not a copy helper"]:::open
 
-    R1 --> R2 --> R3 --> R4 --> R5 --> R6 --> R7 --> R8 --> R9 --> R10 --> R11 --> R12 --> R13 --> R14 --> R15 --> R16 --> R17 --> R18 --> R19 --> R20 --> R21 --> R22 --> R23 --> R24
+    R1 --> R2 --> R3 --> R4 --> R5 --> R6 --> R7 --> R8 --> R9 --> R10 --> R11 --> R12 --> R13 --> R14 --> R15 --> R16 --> R17 --> R18 --> R19 --> R20 --> R21 --> R22 --> R23 --> R24 --> R25
 ```
 
 Green = confirmed finding. Yellow = blocked, resumed later. Red = a lead
@@ -1953,6 +1954,83 @@ Did not attempt to chase the Round 22 dead-call mystery further this
 round (whether `FUN_CODE_8e5d` is itself unreachable, or whether a live
 twin of it exists) — the overlay program now exists for that
 investigation to resume in, but resuming it is a separate task.
+
+## Round 25 — resuming the dead-call mystery: Round 22's "real cross-bank pointer" is retracted
+
+Picked the `FUN_CODE_8e5d` question back up, now with the overlay
+program in hand. First check: `get_xrefs_to` on `0x26bb` — the call
+target Round 22 found inside the dead zone — returned **~100 real
+callers**, including `thunk_FUN_CODE_26bb at CODE:1703`. That directly
+contradicts the erratum's premise that this address is unreachable.
+
+**Decompiling `0x26bb` explains why.** The decompile is hundreds of
+`nop();` statements followed by real code: `IE = 0; EA = 1; T2CON =
+0x34; SCON = 0x50;` then a switch on an internal byte selecting one of
+five baud-rate-divisor constant quads, a call to `FUN_CODE_2460`, and a
+tail call into `FUN_CODE_266c`. **Decompiling `0x266c` and the function
+Ghidra resolves `0x2ffe` to (`FUN_CODE_2fc8`) produces the *exact same*
+tail code**, just with a different number of leading `nop()` statements.
+Direct instruction-level disassembly from `0x26bb` confirms real NOP
+opcodes (`0x00`) run contiguously for hundreds of bytes before the first
+real instruction. **This is not dead/unreachable code — it's a field of
+reused NOP-sled landing pads, each a separate stale "function" entry
+(`0x26bb`, `0x266c`, `0x254a`, and others), that all fall through
+harmlessly into one shared, heavily-called low-level routine** (looks
+like a UART/Timer2 baud-rate reset). `get_xrefs_to` on `0x254a` found
+~44 callers, several of them from *inside the bank overlays*
+(`BANK4::8042`, `BANK5::f8d4`, `BANK6::97f8`, `BANK7::f8c4`, …) —
+legitimate, since COMMON code is reachable from any bank. A fixed thunk
+at offset `0xf8c4` reaching `0x254a` exists in bank after bank (0, 3, 4,
+5, 6, 7 all confirmed) — architecturally the same "fixed per-bank thunk
+into a common address" pattern as the real copy-helper's thunk table
+from Round 15/16, but pointing at this unrelated baud-rate routine
+instead. Worth remembering as a second, separate "fixed common thunk"
+family so the two are never conflated.
+
+**The methodologically important part: disassembling the real, live
+code around `CODE:7854` found the exact same calling idiom Round 22
+treated as proof of a far-pointer construction — `MOV R3,#0x85; MOV
+R2,#0x4c; MOV R1,#0x90; LCALL 0xf8c4` — immediately followed by `LJMP
+0x8dac`, a genuine tail call into `FUN_CODE_8dac`, which does real
+`EXTMEM` pointer-copy work (the same self_mac-field-shaped copy pattern
+from Round 17) and *itself* ends with the identical idiom calling
+`FUN_CODE_26bb(0x1a6d,0xf,0x17,1)`.** Decompiling `FUN_CODE_1180` (the
+*real* copy helper, confirmed again) shows it genuinely reads its five
+incoming parameters and loops a byte copy. Decompiling `FUN_CODE_26bb`
+shows it reads none of its apparent "parameters" at all — it overwrites
+`R0`-`R3` internally from its own baud-rate switch before ever using
+them. **The `MOV R3,#tag; MOV R2,#hi; MOV R1,#lo; LCALL target`
+instruction sequence is therefore not, by itself, evidence of a generic
+far-pointer construction** — the same three-register load idiom is used
+both for real tag/offset pointers (when the target is `0x1180` or one of
+its thunks) and for completely ordinary call arguments to this unrelated
+baud-rate utility (when the target is `0x26bb`/`0x254a`/`0x266c`/their
+aliases). Telling them apart requires checking what the *callee* actually
+does with the registers, not just recognizing the instruction pattern at
+the call site.
+
+**This retracts Round 22's "a real cross-bank pointer, into a dead
+call" finding.** `FUN_CODE_8e5d` is confirmed still unreached
+(`get_xrefs_to` → no callers, unchanged), so it remains dead code either
+way — but even setting that aside, its call `FUN_CODE_26bb(0x1b03,0xfd,
+0xfb,0x84)` would not have copied anything from bank 4's
+`produce_burn.cgi` template even if reached: `FUN_CODE_26bb` ignores
+those registers and runs the baud-rate reset instead. The "real pointer,
+into a dead call" framing overstated the finding on both counts — the
+call site happens to be dead, and the callee wasn't the copy mechanism
+it appeared to be regardless. `FINDINGS.md`'s bullet about this is
+corrected to reflect the retraction.
+
+**What does survive**: `FUN_CODE_8dac` itself is real, call-reachable
+code (one real caller found so far, at `CODE:7857`, via `LJMP`) that
+performs genuine `EXTMEM` memory-copy work resembling the self_mac
+field-copy pattern — this is a legitimate, functioning routine, just not
+evidence of a cross-bank reference. Tracing who calls into the
+`CODE:7820`-ish region that reaches `CODE:7857` (its own containing
+function has no registered boundary yet — `get_function_by_address`
+returns nothing for `0x7857`) is the natural next step if this thread is
+picked up again, but it's a self-mac/web-form-data-path question, not a
+dispatcher one.
 
 ## Reproducing this
 

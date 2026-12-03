@@ -169,18 +169,23 @@ this project (the infra session, or having the unit in hand).
   byte of `GS105Ev2_V1.6.0.25.bin`'s payload has now been imported into
   Ghidra and at least triaged. The dispatcher was searched for across all
   of it and not found; see the "Open" row below.
-- **First real cross-bank reference found** (Round 22, after carving
-  finished): bank 0 contains code (`CODE:8e5d`) that constructs a generic
-  pointer naming an exact byte offset inside bank 4's `produce_burn.cgi`
-  template — confirmed by direct byte read, not inference. Every prior
-  round found content with no caller at all; this is the first time a
-  *caller* names real content by address. The call itself, though, goes
-  through an address inside the dead zone above, so it doesn't actually
-  execute as written — it's a real reference to real content, through a
-  call that turns out to be non-functional. Whether this specific call
-  site is itself unreachable dead code (consistent with everything else
-  found so far) or there's a second, live version of this mechanism
-  elsewhere is unresolved. See `GHIDRA-NOTES.md` Round 22.
+- **"Real cross-bank reference" claim retracted** (Round 22 found it,
+  Round 25 retracted it). Round 22 read bank 0 code (`CODE:8e5d`)
+  constructing what looked like a generic pointer into bank 4's
+  `produce_burn.cgi` template and concluded the pointer was real even
+  though the call was dead. Round 25 found the call's target
+  (`FUN_CODE_26bb`) has ~100 real callers and decompiles to the same
+  shared baud-rate-reset routine as several other "dead zone" addresses
+  — but that routine **ignores the registers passed to it entirely**,
+  overwriting them internally before use. The `MOV R3,#tag; MOV R2,#hi;
+  MOV R1,#lo; LCALL` idiom Round 22 treated as proof of a far-pointer
+  construction turns out to be used for two unrelated things in this
+  firmware: real tag/offset pointers (when the target is `0x1180`, the
+  confirmed copy helper) and ordinary call arguments to this baud-rate
+  utility (when the target is `0x26bb`/`0x254a`/`0x266c`/their aliases).
+  `FUN_CODE_8e5d` itself remains unreached either way, so nothing here
+  changes the dispatcher search, but the specific "a real pointer into a
+  dead call" claim no longer holds. See `GHIDRA-NOTES.md` Round 25.
 - **Unified overlay-based Ghidra program built** (Round 24): COMMON + bank
   0 as real memory, banks 1-19 as 19 overlay blocks in one program, each
   byte-verified against the already-carved per-bank images. 446 bank-region
