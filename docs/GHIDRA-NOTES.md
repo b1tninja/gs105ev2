@@ -3461,6 +3461,51 @@ logging, which is a nice independent confirmation to have waiting.
 renamed the `NONE` thunk entry (`CODE:06e5`) to `thunk_print_tcp_state_NONE`
 with a plate comment recording all of the above.
 
+## Round 45 — walking byte-by-byte right up to the CGI table's edge, rather than just checking for xrefs
+
+Went back to the original, longest-standing open thread — the Round 7
+CGI path table at `CODE:c9ba` — and applied the same discipline as
+Rounds 42-44: don't stop at "no xrefs," walk the actual bytes. Most of
+the ~3 KB immediately before the table (`CODE:bda7`-`c9ba`) had never
+been carved into functions by auto-analysis at all (Ghidra's own
+`list_functions` jumps straight from `FUN_CODE_bd97` to a bogus
+28 KB-spanning `FUN_CODE_c634` that clearly conflates many unrelated
+functions — a boundary artifact, not trustworthy). Seeded real function
+boundaries by hand (`create_function`) and decompiled forward from
+`bd97`'s end.
+
+**This region is genuinely real, substantial code — not vestigial.**
+`conn_struct_writer_stride_0x46_b` (`CODE:bda8`) and
+`conn_struct_writer_stride_0x46_a` (`CODE:c8e0`) both read/write a
+per-connection or per-port structure using a consistent `0x46`
+(70-byte) stride indexed by a parameter — genuinely plausible
+connection-state bookkeeping, matching the kind of work Round 44's TCP
+state-name table would need a caller to support. **But the very last
+function before the table itself,
+`dead_end_into_nopsled_before_cgi_table` (`CODE:c972`, immediately
+preceded by a 1-byte do-nothing `RET` stub at `CODE:c971`), tail-calls
+straight into the already-known `reset_interrupts_and_serial_baud`
+`NOP`-sled alias (`FUN_CODE_266c`) — a dead end, same pattern as Rounds
+42-43.** A byte search for `MOV DPTR,#0xc9ba` across this entire
+freshly-analyzed run found nothing, matching Rounds 11-23's
+whole-firmware result.
+
+**So the real, substantial connection-management code that sits right
+up against the table doesn't read it — the table's reader, whatever it
+is, isn't adjacent to it in memory.** This doesn't close the question,
+but it's a meaningfully more rigorous negative result than "`get_xrefs_to`
+found nothing": this project has now actually walked, by hand,
+instruction by instruction, every byte of code physically next to the
+table in both directions (Round 43's exhaustive `AJMP`/`ACALL`/`LCALL`
+byte search covers "anywhere calls it statically"; this round covers
+"anything physically adjacent falls into it"), and both come back
+empty. The three real, substantial-but-disconnected threads this
+project now has — the TCP state table (Round 44), this per-connection
+struct code (this round), and the subsystem-init chain (Round 43) — are
+most likely all pieces of the same real TCP/httpd implementation, just
+not yet connected to each other or to the table by anything static
+analysis can find.
+
 ## Reproducing this
 
 ```powershell
