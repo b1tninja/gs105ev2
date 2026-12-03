@@ -2080,6 +2080,41 @@ boundary, somewhere before `CODE:70ff`, hasn't been fixed up either).
 Worth a future round if the self_mac/web-form path becomes relevant
 again; it is not expected to lead to the CGI dispatcher.
 
+Tracing the self_mac chain upward led somewhere more useful: the
+external-reference search that found the `BANK1`/`BANK7` cross-bank
+jumps into this region (below) led to the **bank-select trampoline**
+actually being decompiled for the first time. SFR `0x96` as the
+bank-select register was already identified back in Round 10 from code
+structure (neither datasheet copy documents an SFR/peripheral register
+map for it); what Round 10 didn't do was decompile the trampoline
+mechanism itself or find its stub table.
+
+**`CODE:0006`, `bank_select_from_R7`, and `CODE:025c`,
+`bank_select_trampoline`, were already named from earlier rounds** but
+never actually decompiled or confirmed end-to-end. Disassembling
+`bank_select_trampoline` directly: it is exactly two instructions —
+`CLR A; JMP @A+DPTR`. Confirmed by reading real callers: `CODE:0100`-
+`CODE:025c` is a table of **29 fixed, 12-byte stub entries**, each doing
+`MOV 0xbb,0x96` (save current bank), `MOV 0x96,#N` (select bank `N`),
+`ACALL 0x025c` (switch banks, then `JMP @A+DPTR` to whatever the caller
+put in `DPTR`, execute in the new bank context, and return — the
+trampoline itself is bank-agnostic), `MOV 0x96,0xbb` (restore the
+original bank), `RET`.
+
+Traced the only two incoming references found into this 29-entry table
+(`CODE:593a`, and `CODE:21e8`/`21eb`/`21f0`/`21f3`/`21f6` inside
+`FUN_CODE_21e6`) — both dead ends. `FUN_CODE_21e6` turned out to be an
+unrelated 32-bit shift-and-subtract division routine with **no callers
+of its own** (`get_xrefs_to` → nothing), and `CODE:5930`'s containing
+region is the same. So the generic cross-bank-call trampoline's exact
+byte signature is now known (`CLR A; JMP @A+DPTR` preceded by a
+bank-select `MOV`/`ACALL` pair), but no genuinely call-reachable use of
+it has been found yet — both paths into it found so far are themselves
+unreferenced. A future round could search the whole overlay program for
+this exact instruction pair to find every table like this one, which
+would be a much more targeted way to look for real bank-switch usage
+than the generic-pointer-idiom scanning tried in Round 22.
+
 ## Reproducing this
 
 ```powershell

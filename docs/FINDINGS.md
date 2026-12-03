@@ -193,6 +193,19 @@ this project (the infra session, or having the unit in hand).
   unreachable" rather than "dead" — a lesson that applies to any future
   byte-level dead-code call in this project. See `GHIDRA-NOTES.md`
   Round 25.
+- **The bank-select trampoline itself finally decompiled** (Round 25).
+  SFR `0x96` as the bank-select register was already known (Round 10,
+  from code structure — neither datasheet copy documents it). New this
+  round: `bank_select_trampoline` (`CODE:025c`) is exactly `CLR A; JMP
+  @A+DPTR`, reached through a table of 29 fixed 12-byte stubs
+  (`CODE:0100`-`0x0260`) that save the current bank, select a target
+  bank, call the trampoline, and restore the original bank on return.
+  The two paths found calling into this table turned out to be dead ends
+  (one, a 32-bit division routine, has no callers of its own) — so no
+  genuinely live use of the mechanism is confirmed yet, but its exact
+  byte signature now is, which is a better starting point for a future
+  search than pattern-matching the generic-pointer idiom (see the
+  retraction above).
 - **Unified overlay-based Ghidra program built** (Round 24): COMMON + bank
   0 as real memory, banks 1-19 as 19 overlay blocks in one program, each
   byte-verified against the already-carved per-bank images. 446 bank-region
