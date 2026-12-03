@@ -18,6 +18,7 @@ New-Item -ItemType Directory -Force -Path $firmwareDir, $utilDir | Out-Null
 $targets = @(
     @{ Url = 'https://www.downloads.netgear.com/files/GDC/GS105EV2/GS105Ev2_V1.6.0.25.zip'; Out = Join-Path $firmwareDir 'GS105Ev2_V1.6.0.25.zip' },
     @{ Url = 'https://www.downloads.netgear.com/files/GDC/GS105EV2/GS105Ev2_V1.6.0.4.zip'; Out = Join-Path $firmwareDir 'GS105Ev2_V1.6.0.4.zip' },
+    @{ Url = 'https://www.downloads.netgear.com/files/GDC/GS105EV2/GS105Ev2_V1.6.0.6.zip'; Out = Join-Path $firmwareDir 'GS105Ev2_V1.6.0.6.zip' },
     @{ Url = 'https://www.downloads.netgear.com/files/GDC/NDT/NETGEAR_Discovery_Tool_Windows-V2.0.4.zip'; Out = Join-Path $utilDir 'NETGEAR_Discovery_Tool_Windows-V2.0.4.zip' }
 )
 
