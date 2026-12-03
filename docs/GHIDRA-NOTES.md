@@ -4117,6 +4117,73 @@ code for the live device's banked features (CGI table included) to
 work, and static analysis still hasn't found what. Real-hardware
 tracing or emulation remain the only untried categories.
 
+## Round 62 — bank 2 is a self-contained httpd, and the real "dispatcher" may not be CPU software at all
+
+Stepped back from re-checking SFR `0x96` (exhausted, Round 59) and
+asked a different question: **does bank 2 actually need to call
+anything outside itself to serve HTTP content, or does it carry a
+complete httpd on its own?** If the latter, there may be no runtime
+"switch to bank 2 and execute" step to find, because nothing ever
+needs to switch *into* bank 2 mid-request — the open question becomes
+how bank 2 gets selected once, not how it's reached repeatedly.
+
+**Bank 2 carries a complete, self-contained httpd response toolkit**,
+found by searching its own strings rather than assuming the CGI table
+(Round 7) is the whole story: `WWW-Authenticate: Basic realm="Switch"`
+(`CODE:cd32`), a full classic-Apache-style 401 page ending in
+`<address>Web-Smart Server</address>` (`CODE:cd59`), and
+`Content-Type: text/html` / `Content-Type: ` / `content-type: ` /
+`Content-Length: ` (`CODE:cee1`-`d213`) — all contiguous, all labeled
+this round (`www_authenticate_basic_realm_switch_str`,
+`http_401_auth_required_page_html_str`, `content_type_text_html_str`,
+`content_type_prefix_str`, `content_type_prefix_lowercase_str`,
+`content_length_prefix_str`). No static caller for any of them
+(same data-driven pattern as the CGI table itself and everything else
+this project has checked), but their mere presence, contiguous and
+complete, shows bank 2 has its own auth challenge, its own error page,
+and its own header-building strings — it does not need bank 3's real
+HTTP-header/`Set-Cookie` code (Round 12/26) to answer a request. The
+two banks look like **independent, self-sufficient implementations**,
+not a shared pipeline split across banks.
+
+**Re-examined Round 59's own "not yet checked" list in light of this**:
+of its three candidate explanations for the tension, one is already
+closed by earlier work this project did without connecting it at the
+time — "bank numbering may differ on the live device's actual
+firmware" is false; Round 31/32 already confirmed, by direct byte
+search on the actual running `1.6.0.6` image (not inferred from
+`1.6.0.25`), that `login.cgi`, `produce_burn.cgi`, `loginhidden.cgi`,
+and `device_reboot.cgi` cluster in **bank 2** on the live firmware too.
+The second — "the real content-serving code lives in bank 3 under a
+different numbering" — is also false as literally stated: bank 3 has
+no `.cgi` string anywhere (checked this round, zero hits). That leaves
+only the third: a bank-selection path with no CPU-software footprint
+in the application image this project has ever imported.
+
+**That third option has a concrete, already-documented candidate,
+not just a hand-wave**: `FIRMWARE-FORMAT.md` already recorded that
+this model's support site describes a separate "Bootloader" image,
+and that bootloader was never obtained or analyzed — it isn't inside
+the firmware-upgrade payload this project extracts (the 20-byte
+header strips to `common` + numbered banks directly; there's no
+earlier boot stage in that container). A small boot-ROM/bootloader
+stage that runs *before* the application's own `RST@0x0000` is exactly
+where a one-time, manufacture-or-boot-time bank selection would live,
+and it would be invisible to every search this project has run,
+because every search has been over the application image, which only
+exists after that selection is already made.
+
+**Net effect**: this doesn't prove the bootloader is where bank
+selection happens — that's still unconfirmed — but it upgrades Round
+59's third candidate from "a hardware mechanism we can't see" to "a
+specific, named, un-obtained artifact (the bootloader image) that
+would explain everything found so far if it sets the bank once." It
+also reframes the search itself: 61 rounds of looking for a runtime
+*dispatcher* inside the application firmware may have been looking for
+something that doesn't exist there, because bank 2 doesn't need one —
+it's complete on its own. The open item is no longer "find the
+dispatcher" but "find or rule out the bootloader."
+
 ## Reproducing this
 
 ```powershell
