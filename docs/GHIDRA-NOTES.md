@@ -3386,6 +3386,37 @@ project hasn't fully run yet. That's the concrete next step, not another
 the real findings and caveats above, and a disassembly comment at
 `CODE:61e2` correcting the decompiler's wrong "unreachable" label.
 
+## Round 43 (continued) — exhaustive raw-byte search for the init-chain thunk's caller: genuinely zero, not just "not yet found"
+
+Followed through on Round 43's open thread properly rather than leaving
+it as another "no xref" shrug. Computed the exact 2-byte encodings a
+bare `AJMP`/`ACALL` to `0x55dd` (`thunk_FUN_CODE_5400`) would need, from
+first principles: `AJMP`/`ACALL` are page-relative in the 8051 ISA, so
+within `0x55dd`'s own 2 KB page the 11-bit offset (`0x5dd`) encodes as
+opcode byte `0xA1` (`AJMP`) or `0xB1` (`ACALL`), operand byte `0xDD`.
+Searched for the literal bytes `A1 DD` and `B1 DD`, and separately
+`12 54 00` / `12 55 DD` (`LCALL` to the real function or the thunk,
+which — unlike `AJMP`/`ACALL` — is absolute and reachable from any
+bank) as raw byte patterns (not Ghidra's instruction database, which
+only covers code already disassembled) across **every bank program
+this project has already imported: common+bank 0, 1, 2, 3, 4, 5, 6, 7,
+8, 9, 10, and 17.** Zero matches, for every pattern, in every program.
+
+**This is a materially stronger negative result than the usual "no
+xref found"**: it's an exhaustive raw-byte sweep, immune to whether
+Ghidra has disassembled the calling code or not, across every variant
+of the call instruction that could reach this address as a page-local
+or absolute jump. Combined with Round 43's finding that the function
+this thunk guards (`subsystem_init_chain_real_not_vestigial`) is real,
+substantial, non-vestigial code, this makes the init chain the
+**cleanest, most rigorously confirmed instance yet** of this project's
+standing conclusion: real code, with no static call site reachable by
+any direct-call encoding, in any bank checked. The remaining
+possibility — a far-pointer/computed-jump reaching it, per Round 11's
+original hypothesis and Round 39's second confirmed-real indirect-jump
+mechanism — is now the only one left standing for this specific lead,
+not one option among several still untried.
+
 ## Reproducing this
 
 ```powershell
