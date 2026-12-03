@@ -19,6 +19,47 @@ Analysis was done on extracted `.bin` files copied into an isolated scratch
 directory, per this workspace's rule for untrusted downloaded files — not
 in-place inside `downloads/`.
 
+## Version history
+
+Nine `1.6.0.X` releases are confirmed to exist on NETGEAR's own server
+(every other number from `1` through `26` returns HTTP 403, not 404 —
+checked directly against `downloads.netgear.com`, see
+[`../downloads/firmware/HASHES.md`](../downloads/firmware/HASHES.md) for
+the full list of numbers tried). Re-fetchable with
+[`../scripts/download-firmware.ps1`](../scripts/download-firmware.ps1); only
+`.4` and `.25` are kept long-term in this repo (see
+[`../downloads/firmware/README.md`](../downloads/firmware/README.md)), but
+every version's hash is recorded in `HASHES.md` so a re-download can be
+verified. Dates and summaries below are each version's own release-notes
+HTML (inside its own zip, not redistributed — see "Extracted web assets are
+not redistributed here" below).
+
+| Version | Zip entry date* | `.bin` size | What changed |
+| --- | --- | --- | --- |
+| `1.6.0.3` | 2018-10-08 | 809,220 | Multi-language GUI (German/Japanese added); new password-encryption algorithm (breaks compat with Plus Utility < 2.7.2); new access control |
+| `1.6.0.4` | 2019-04-16 | 817,728 | Security fixes `PSV-2018-0538`/`0542`/`0612`; ACL bugfix (invalid IP/mask combos allowed); web GUI title change |
+| `1.6.0.6` | 2019-09-16 | 819,464 | Forces an admin password change after first login; changes the default Switch Management Mode to web-browser-only |
+| `1.6.0.10` | 2021-09-03 | 878,924 | Adds a TFTP enable/disable control (default disabled); "various security vulnerability fixes" |
+| `1.6.0.11` | 2021-11-12 | 676,288 | Security vulnerability fixes — **a ~203 KB drop from `.10`**, the single largest size change in the whole series; worth a dedicated diff to see what was actually removed |
+| `1.6.0.15` | 2024-08-19 | 678,932 | **NSDP (NETGEAR Switch Discovery Protocol) removed on-device** — the one change this project has leaned on most; NDT/UPnP becomes the only discovery path |
+| `1.6.0.21` | 2025-08-14 | 678,932 | IPv6 multicast/VLAN forwarding bugfix only — **byte-identical size to `.15`** |
+| `1.6.0.24` | 2026-03-30 | 682,876 | Adds per-port management-VLAN adjustment; multicast/VLAN forwarding bugfix |
+| `1.6.0.25` | 2026-07-02 | 682,876 | Config-restore VLAN-ID bugfix only — **byte-identical size to `.24`** |
+
+\* The zip entry's own modification timestamp, not necessarily NETGEAR's official release date — `1.6.0.24`'s own release notes say "March 30, 2026" while its zip entry is dated `2026-04-01`, a 2-day gap, so treat these as approximate.
+
+**Why this matters for the Ghidra work**: every round of static analysis
+in `GHIDRA-NOTES.md` so far has covered `1.6.0.25` and (for cross-checks)
+`1.6.0.4` — neither is the exact build found running on the project's own
+switch (`1.6.0.6`, discovered live; see `GHIDRA-NOTES.md` Round 31). A
+byte-level comparison of the reset/vector/boot region between `.25` and
+`.6` found them to be the same compiled codebase re-linked with a
+different bank layout, not a different architecture — see that round for
+the comparison table. The `.10`→`.11` size drop and the `.11`→`.15` NSDP
+removal are the two most promising targets for a *binary diff* (not just
+a byte-level spot-check) to find exactly which code was added/removed
+between specific, release-notes-documented changes — not attempted yet.
+
 ## Chipset — confirmed
 
 Both images contain the plaintext string **`RTL8367N`** (twice each, next to
