@@ -2808,6 +2808,57 @@ search is too short to be reliable. Tracing exactly what changed in
 `.11`→`.15`'s COMMON region needs a real decompile-diff, not attempted
 this round.
 
+## Round 33 — decompile-diffing `1.6.0.11`→`.15`'s shifted TF0/IE1 targets: pure relocation, not a logic change
+
+Round 32 flagged that, unlike every other version pair checked, the
+`1.6.0.11`→`.15` transition moves the `TF0` (`0x2e81`→`0x2e75`) and
+`IE1` (`0x30ac`→`0x30a0`) vector targets by a few bytes each, and left
+"needs a real decompile-diff" as open. Carved `common_bank0.bin` for
+both versions with `tools/fw_carve.py --out-dir <dir> <version>.bin`,
+imported each into its own Ghidra program (`8051:BE:16:default`,
+disambiguated by Ghidra as `/common_bank0.bin.0` = `.11` and
+`/common_bank0.bin.1` = `.15` since both share the same display name),
+seeded `create_function` at the four target addresses, and decompiled.
+
+**Both targets are the same shared epilogue this project already
+knows (`reset_interrupts_and_serial_baud`, Round 26/29), reached
+through the same long NOP-sled landing pad, with byte-for-byte
+identical control flow in both versions.** The `TF0` target
+(`0x2e81`/`0x2e75`) decompiles to the exact same `IE=0; EA=1;
+T2CON=0x34; SCON=0x50;` setup, the same five-way `if/else` on a
+masked `0x36 >> 4 & 7` value with the same five literal `BANK1_R0-R3`
+constant sets, and the same baud-rate-register tail
+(`RCAP2L`/`RCAP2H`/`TI`/`RI` writes) in `.11` and `.15` — every
+branch, every constant, every instruction matches. The `IE1` target
+(`0x30ac`/`0x30a0`) is the same function entered partway through (the
+tail half of the same epilogue), also identical logic in both
+versions. The only differences across the pair are superficial:
+callee addresses renumbered by a handful of bytes
+(`FUN_CODE_2418`→`FUN_CODE_240c`, `FUN_CODE_2589`→`FUN_CODE_257d`,
+`FUN_CODE_2513`→`FUN_CODE_2507`, `FUN_CODE_30f6`→`FUN_CODE_30ea`) and
+one literal pointer constant (`0x41d1`→`0x1706`) — exactly the kind
+of pure-relocation noise Round 31 already established happens between
+builds of the same codebase, not a functional change. (The decompiler
+also rendered the `0x30ac`/`0x30a0` entry's `RCAP2L` write as an
+explicit `param_1` in `.15` vs. a hardcoded path in `.11` — a
+decompiler signature-inference artifact of entering mid-function, per
+the project's standing far-pointer-mirage skepticism, not a real
+behavioral difference.)
+
+**This rules out the TF0/IE1 vector shift itself as the site of the
+NSDP removal.** The vector *targets* moved because something earlier
+in COMMON grew or shrank by a few bytes, not because this handler's
+logic changed — it's the same serial/baud-tick epilogue doing the
+same thing in both builds. NSDP's removal has to be somewhere else:
+either in a different COMMON routine not covered by these two
+checkpoints, or (more likely, given NSDP's handling was never located
+in COMMON to begin with — see the standing "dispatcher not found"
+conclusion) in one of the banked regions, which weren't re-imported
+for this pass (only `common_bank0.bin` — COMMON + bank 0 — was
+carved and imported for each version). Finding the actual removed
+code would mean importing and diffing the full bank set for `.11` and
+`.15`, not just bank 0 — not attempted this round.
+
 ## Reproducing this
 
 ```powershell
