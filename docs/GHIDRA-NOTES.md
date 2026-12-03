@@ -3226,6 +3226,82 @@ hit this default), a hand-rolled 8051 instruction-level emulator outside
 Ghidra entirely, or real-hardware tracing — not this tool as currently
 exposed.
 
+## Round 42 — walking IE1 step by step: Round 26's "real TCP work" doesn't hold up
+
+Reconsidered the approach after feedback that giving up when a static
+call-site search comes back empty is jumping to a conclusion — the
+right move is to keep walking the pieces that *can* be resolved, one
+instruction at a time, rather than stop at "no xref found." Went back to
+`FUN_CODE_30f7`, the `IE1` handler Round 26 called "the one vector
+reaching real feature code" (TCP/protocol-state init), and actually
+followed every call it makes instead of trusting the decompiler's
+surface rendering of it.
+
+**It doesn't hold up.** Disassembling (not decompiling) each callee in
+turn:
+- `FUN_CODE_307b` (the gate `30f7` checks before doing anything) itself
+  immediately `LCALL`s `0x2460` — which is **144+ consecutive `NOP`s**,
+  a landing pad falling through to `reset_interrupts_and_serial_baud`
+  (`0x2fc8`) — and its own tail is `FUN_CODE_266c`, which Round 25
+  already identified as *another* alias of the same landing pad. So the
+  "status" `30f7` branches on (`if (cVar3 == '\0')`) is whatever
+  register state survives that unrelated epilogue's own bit-twiddling,
+  not a deliberately returned boolean.
+- Every one of the ~15 repeated `FUN_CODE_3141(value, tag)`-shaped calls
+  inside `30f7`'s "TCP-state-init" branch — which decompile as if
+  writing into a `structure_id:field_offset`-indexed table (`0x13`,
+  `0x1a`, `0x12`) — call the **exact same address** disassembled
+  directly in Round 28: `MOV R0,0xf5; MOV A,R0; RET`. It reads `TXFLG`
+  and returns; it takes no parameters and does nothing with the
+  `R4`-`R7` values the caller carefully loads beforehand. Every one of
+  these 15 "state writes" is a no-op.
+- The branch's own exit is `LJMP 0x26bb` (no-return) — a 9-byte `NOP`
+  sled, the *same* Round-25-documented alias of
+  `reset_interrupts_and_serial_baud` already named in this project's
+  memory as a caught mirage (`FUN_CODE_8e5d→26bb retraction`).
+
+**So the real, verified behavior of `IE1` is: write a few bytes into the
+shared `0x1700`/`0x1701` compiler-parameter scratch area (Round 28's
+"used 85+ times project-wide" area, not a dedicated buffer), call a
+function that does nothing with them, and fall through to the exact
+same `reset_interrupts_and_serial_baud` tick every other vector/landing
+pad in this firmware converges on.** There is no evidence left, once
+traced this way, that any interrupt vector does real TCP/HTTP/NSDP
+protocol work. This revises Round 26's "the one vector reaching real
+feature code" — it doesn't, once you don't stop at the decompiler's
+first fabricated-looking call signature and keep walking. (One honestly
+unresolved detail, not glossed over: Ghidra itself flags an instruction
+overlap at `CODE:3106`-`3108` — a `DJNZ` at `0x3175` branches into the
+middle of the `LCALL 0x2460` there — not re-analyzed byte-by-byte this
+round; everything above holds regardless of how that specific overlap
+resolves, since it's on the *other*, non-taken-in-this-trace branch.)
+
+**This also sharpens, rather than contradicts, the standing "data-driven
+dispatch" conclusion**: if no interrupt vector does real protocol work,
+frame reception and request routing most likely happen entirely in a
+polled main loop (consistent with Round 30's `HIFLG`/`FIFLG`-reading
+`FUN_CODE_5596`, real code with no static caller, and with
+`reset_interrupts_and_serial_baud`'s own serial port being polled, not
+interrupt-driven) — a cleaner, more specific hypothesis than "the
+mechanism is unknown."
+
+**Ghidra program markup applied this round** (per instruction to keep
+the live analysis database in sync with findings, not just the docs):
+renamed `FUN_CODE_2fc8` → `reset_interrupts_and_serial_baud`,
+`FUN_CODE_2460`/`266c`/`26bb` → `nopsled_to_reset_interrupts_alias{5,2,3}`,
+`FUN_CODE_3141` → `stub_reads_txflg_ignores_fake_args`, `FUN_CODE_307b`
+→ `ie1_gate_dead_falls_to_baud_reset`, `FUN_CODE_30f7` →
+`ie1_vector_handler_mostly_vestigial`, each with a plate comment
+recording the real finding; flagged the `CODE:3106` overlap with a
+disassembly comment. Separately corrected a mistake from Round 37/41's
+own tooling: an earlier `disassemble_bytes` call on `common_bank2.bin.0`
+(the `v15` carve) had force-disassembled part of the CGI/UPnP
+string-literal pool as code — retyped `/switch_discovery.cgi` and
+`/rootDesc.xml` to `char[]` data and commented the two `web_process`
+error strings that a stray conflicting-instruction definition blocked
+from a clean retype, with a note that `0xca00`-`0xd690` in that program
+is data, not code, regardless of what the listing shows there.
+
 ## Reproducing this
 
 ```powershell
