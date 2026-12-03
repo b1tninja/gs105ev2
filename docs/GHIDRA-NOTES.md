@@ -40,8 +40,9 @@ flowchart TD
     R23["Round 23<br/>Confirmed by arithmetic: bank 19 was<br/>the last one -- the 682,856-byte payload<br/>has 0 bytes left for bank 20. Every byte<br/>of this firmware image is now carved"]:::done
     R24["Round 24<br/>Unified Ghidra overlay program built:<br/>COMMON+bank0 real, banks 1-19 as<br/>overlay blocks, 446 functions seeded<br/>from the verified per-bank analyses"]:::open
     R25["Round 25<br/>Round 22's cross-bank pointer RETRACTED;<br/>bigger finding: Round 13's &quot;dead zone&quot; is<br/>actually one of bank 0's most-called<br/>routines (reset_interrupts_and_serial_baud)"]:::open
+    R26["Round 26<br/>Real 8052 interrupt vector table confirmed;<br/>IE1 handler (FUN_CODE_30f7) decompiled --<br/>Round 12's Set-Cookie lead stays open<br/>(proximity to it was a false connection)"]:::open
 
-    R1 --> R2 --> R3 --> R4 --> R5 --> R6 --> R7 --> R8 --> R9 --> R10 --> R11 --> R12 --> R13 --> R14 --> R15 --> R16 --> R17 --> R18 --> R19 --> R20 --> R21 --> R22 --> R23 --> R24 --> R25
+    R1 --> R2 --> R3 --> R4 --> R5 --> R6 --> R7 --> R8 --> R9 --> R10 --> R11 --> R12 --> R13 --> R14 --> R15 --> R16 --> R17 --> R18 --> R19 --> R20 --> R21 --> R22 --> R23 --> R24 --> R25 --> R26
 ```
 
 Green = confirmed finding. Yellow = blocked, resumed later. Red = a lead
@@ -2156,6 +2157,67 @@ found so far in 23+ carving rounds suggests one exists.)
 This closes the bank-select-trampoline thread: the mechanism is now
 fully characterized and confirmed unused, with no further leads to
 chase from it toward the dispatcher.
+
+## Round 26 — the real interrupt vector table, one confirmed handler, and a correction of my own over-eager read
+
+Went back to first principles: dumped `CODE:0000`-`CODE:0100` in full.
+Confirmed the standard 8052 vector layout is real and populated:
+`RST@0x0000 → LJMP 0x1016`; `IE0@0x0003 → LJMP 0x1009`; `TF0@0x000B →
+LJMP 0x2ec9`; `IE1@0x0013 → LJMP 0x30f7`; `TF2/EXF2@0x002B → MOV
+0x96,#0x3; LJMP 0x105a`. `bank_select_from_R7` (`CODE:0006`, `MOV
+0x96,R7; RET`) sits in IE0's unused vector slack, confirming it's a
+small shared helper tucked into vector padding, not itself a vector.
+
+**`FUN_CODE_30f7` (bank 3's common region, reached only from the `IE1`
+vector — `get_xrefs_to` confirms no other caller) is now decompiled.**
+It calls `FUN_CODE_307b`, and on one condition performs a sequence of
+fixed-offset-pair writes via `FUN_CODE_3141` (the same per-field setter
+seen throughout bank 3, ~45 real callers) that look like TCP/protocol
+connection-state initialization, then **always reloads `TH0`/`TL0` and
+re-enables `ET0`** before returning — i.e. this is a real External
+Interrupt 1 handler that, among other things, re-arms Timer 0. This is
+the first interrupt handler in this whole investigation decompiled with
+full confidence in both its trigger (a named hardware vector, not an
+inferred one) and its body.
+
+**Self-correction, caught before it became another false lead:** the
+code immediately following `FUN_CODE_30f7` in memory (`CODE:3252`-
+`CODE:3267`: `LCALL 0x72b9; LCALL 0x7e8a; LCALL 0x9534; LCALL 0x9d41`
+[bank 3's Set-Cookie function from Round 12] `; LCALL 0xa568; LCALL
+0xb6be; LJMP 0xc634`) looked, at first glance, like it might be the
+*body* of the EX1 handler calling through a sequence of per-module
+service routines — which would have finally connected Round 12's
+dangling Set-Cookie lead to a real, hardware-triggered call chain.
+**Checked before writing it up: `get_function_by_address(30f7)` shows
+its body ends cleanly at `CODE:3251`, one byte before this block, and
+`get_xrefs_to(0x3252)` returns no references at all.** The two blocks
+are adjacent in memory and nothing else — there is no control-flow edge
+between them. Round 12's "anomaly, not yet explained" about `0x9d41`/
+`0x325b` is therefore **still open**, exactly as before; it did not get
+resolved this round, despite the tempting proximity.
+
+**One structural pattern did get a real, decompiled confirmation,
+though it doesn't resolve to a live mechanism either:** `0x9534` exists
+as a function in multiple banks (confirmed: bank 3 and bank 4), and
+decompiles to genuinely *different* code in each — bank 3's version
+chains `thunk_FUN_CODE_1016`/`FUN_CODE_1301`/`FUN_CODE_266c`; bank 4's
+chains `FUN_CODE_26bb`/`FUN_CODE_25dd` with different arguments. So
+banks do implement distinct functions at shared fixed offsets (`0x9534`,
+`0xa568`, `0xb6be`, `0xc634`, `0xf8c4`, `0xecea` recur across nearly
+every bank's function list) — consistent with a per-bank "module table"
+the compiler/linker laid out identically — but no caller that treats
+these offsets as a dispatch table (reading one, then jumping through it
+based on which bank is active) has been found. It may simply be an
+artifact of how the SDK's build system lays out each bank's object
+files in the same order, not a live mechanism at all.
+
+A full, precise reconstruction of the complete interrupt vector table
+(confirming `TF1@0x001B`, `RI/TI@0x0023`, and exactly what owns the
+RAM-clearing/SFR-init code at `0x0016`-`0x00FE` and how the reset vector
+at `0x1016` relates to it) is worth a dedicated future round rather than
+further ad-hoc exploration — this round deliberately stopped at one
+confirmed, well-understood handler rather than pushing into
+increasingly uncertain vector-boundary territory.
 
 ## Reproducing this
 

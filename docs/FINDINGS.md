@@ -207,6 +207,18 @@ this project (the infra session, or having the unit in hand).
   result, not another "looks dead but isn't" case. Real bank-switching
   in code that actually runs (the 139-entry thunk table into the copy
   helper at `0x1180`) uses a different, inline mechanism instead.
+- **The real 8052 interrupt vector table confirmed, one handler fully
+  decompiled** (Round 26). `RST@0x0000`, `IE0@0x0003`, `TF0@0x000B`,
+  `IE1@0x0013 → FUN_CODE_30f7`, and `TF2/EXF2@0x002B` (which selects
+  bank 3 before jumping on) are all populated with real targets.
+  `FUN_CODE_30f7` — confirmed reachable only from the `IE1` vector, no
+  other caller — does TCP/protocol-state initialization on one
+  condition and always re-arms Timer 0 before returning: the first
+  interrupt handler in this project decompiled with full confidence in
+  both its trigger and its body. A tempting-looking adjacent call chain
+  (ending in bank 3's Round-12 Set-Cookie function) turned out, on
+  checking, to have no control-flow connection to this handler at all —
+  Round 12's dangling Set-Cookie lead remains open, not resolved.
 - **Unified overlay-based Ghidra program built** (Round 24): COMMON + bank
   0 as real memory, banks 1-19 as 19 overlay blocks in one program, each
   byte-verified against the already-carved per-bank images. 446 bank-region
