@@ -3840,6 +3840,33 @@ a strong, specific signal worth chasing immediately (unlike the usual
 "no xref found" dead ends), but check it against already-documented
 clusters before writing it up as new.
 
+## Round 55 — closing out bank 7: one more real config-copy function, otherwise the same established mix
+
+Sampled a few more of bank 7's own functions beyond the keyword-matcher
+cluster. `copy_8byte_config_block_to_scratch` (`CODE:a900`) reads an
+8-byte block from a computed table address into the shared `0x1700`+
+scratch area before dead-ending into `2684` — real, modest config-copy
+logic, the same general shape as `copy_8byte_config_block_to_scratch`'s
+siblings found in other banks. The rest sampled (`CODE:b227`, `bcd6`)
+are thin wrappers into already-known aliases, and `CODE:8263`/`8274`/
+`8320` turned out to be internal pieces of the keyword-matcher cluster
+itself (Round 54), not new leads.
+
+**This is a reasonable point to pause the per-bank sampling.** After
+Rounds 46-55, the pattern across every bank checked (0-10, 17) is
+consistent and well-established: a mix of (a) genuinely real,
+modest-scope logic — config-byte copies, table searches, port-index
+arithmetic, interrupt-priority SFR writes — mixed in with (b) thin
+wrappers that set up plausible-looking arguments and then dead-end into
+one of a now-large, cross-referenced set of shared `NOP`-sled aliases,
+and occasionally (c) a genuinely large, substantial subsystem (the
+keyword matcher, the init chain, the TCP state table) that itself still
+has no static caller. Further sampling of the remaining
+un-sampled stretches of banks 6/7 would very likely keep finding more
+instances of the same three categories rather than new structural
+insight — better spent on a specific question than more undirected
+sampling.
+
 ## Reproducing this
 
 ```powershell
