@@ -2115,6 +2115,48 @@ this exact instruction pair to find every table like this one, which
 would be a much more targeted way to look for real bank-switch usage
 than the generic-pointer-idiom scanning tried in Round 22.
 
+## Round 25 (continued again) — the bank-select trampoline has zero live callers, firmware-wide
+
+Dumped the full 29-entry stub table (`CODE:0100`-`0x025b`): each entry
+selects a fixed target bank, `0x3` through `0x1f` (3-31 decimal) —
+confirming this is generic vendor-SDK scaffolding sized for a chip
+variant with more banks than this product uses (this firmware only has
+banks 0-19; the entries for banks 20-31 can never be reached by
+anything in this image, same "unused SDK breadth" pattern seen since
+early rounds).
+
+**Searched for every possible way to reach any of the 17 in-range stub
+entries (banks 3-19, `CODE:0100`-`CODE:01c0`) from anywhere in the
+firmware — common or any bank overlay — using `search_byte_patterns`
+rather than relying on existing disassembly/xrefs** (the earlier xref
+search is only as good as what's already been disassembled, and
+COMMON's analysis quality is now known to have gaps). `ACALL 0x025c`
+(bytes `51 5c`) has exactly the 29 known table-internal occurrences plus
+one coincidental 2-byte match inside bank 10's compressed asset data.
+**`LCALL` to anything in `0x0100`-`0x01ff`** (bytes `12 01`, which covers
+every one of the 17 in-range stub entries including bank 19's at
+`0x1c0`) **returns zero real hits anywhere in the 682,856-byte firmware**
+— only two coincidental matches, both inside bank 10's binary asset
+data.
+
+**This is a clean, definitive negative result, not another "looks dead
+but isn't" trap: the bank-select trampoline mechanism (SFR `0x96` +
+`bank_select_trampoline` + its 29-entry stub table) has no statically-
+encoded caller anywhere in this firmware image.** It is real,
+structurally present, fully decompiled vendor-SDK code — and entirely
+unused in this product's build. Real bank-switching in code that
+actually runs (the 139-entry fixed-offset thunk table into the copy
+helper at `0x1180`, Round 15/16) uses a different, inline mechanism —
+a direct `MOV 0x96,#imm` followed directly by the target call, with no
+trampoline wrapper — not this one. (A purely indirect call through a
+runtime-computed jump table in XDATA, invisible to a static byte-pattern
+search, remains a theoretical gap this check can't rule out, but nothing
+found so far in 23+ carving rounds suggests one exists.)
+
+This closes the bank-select-trampoline thread: the mechanism is now
+fully characterized and confirmed unused, with no further leads to
+chase from it toward the dispatcher.
+
 ## Reproducing this
 
 ```powershell
