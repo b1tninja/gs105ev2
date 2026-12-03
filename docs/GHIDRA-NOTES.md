@@ -3614,6 +3614,44 @@ weren't examined this round — flagged for a dedicated pass (likely via
 a subagent, to keep the raw disassembly out of the main session) rather
 than skipped silently.
 
+## Round 48 — same pass, moved to bank 4; confirms the pattern generalizes beyond banks 2/3
+
+Moved to `common_bank4.bin`. First useful thing to establish: its
+`CODE:0000`-`0x7fff` is **byte-for-byte the same COMMON region** already
+annotated in `common_bank2.bin`/`common_bank3.bin` (spot-checked
+`CODE:3141` — identical bytes, identical trivial body). Renames don't
+carry across separate Ghidra program imports, but the *findings* do —
+there's no need to re-derive what's already understood, just recognize
+it and move past it. Spent the round's effort on bank 4's own
+`0x8000`+ content instead, which is genuinely new.
+
+**Found a new wrinkle on the same universal pattern.** Two bank-4
+functions, `mode_byte_check_then_dispatch_a`/`b` (`CODE:810c`/`839d`),
+are partly real: `810c` uses the far-pointer idiom
+(`R3:R2:R1 = 1:0x17:0xb4`, decoding to bank 0) to call a genuinely real
+routine — renamed `divide_and_offset_r1r2_by_8` (`CODE:43d1`, a real
+`DIV AB` plus pointer-offset calculation, previously seen but unnamed
+in Round 47) — then checks a stored mode byte at XDATA `0x17b4` against
+`1` to pick between two outcomes. One outcome `LJMP`s to `CODE:5576` —
+which isn't a separate function at all, but a jump straight into the
+**tail** of the shared COMMON `subsystem_init_chain_real_not_vestigial`
+function (Round 43's bank-3 name; same bytes here), landing right
+before its own final call into the `reset_interrupts_and_serial_baud`
+epilogue chain. So even bank-specific code that does real work (a real
+division, a real stored-mode check) still funnels into the same
+universal epilogue machinery — this time by jumping into the *middle*
+of an otherwise-real shared function rather than a pure `NOP` sled, a
+variation this project hadn't seen documented before.
+
+**Takeaway**: the "real logic wrapped around calls into a shared dead
+end" shape generalizes across every bank examined so far (2, 3, 4), not
+just the IE1/HIFLG paths Rounds 42-43 focused on. This is now a
+well-established structural property of this firmware's compiled
+code, useful as a prior when reading any new function: expect a
+plausible-looking setup followed by a jump into one of a small, known
+set of shared landing points, and check which one before assuming the
+setup's purpose from context alone.
+
 ## Reproducing this
 
 ```powershell
