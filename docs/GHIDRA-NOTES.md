@@ -3574,6 +3574,46 @@ going forward; the dispatcher-specific threads (Rounds 11-45) stay
 exactly as documented, available to revisit, but aren't the only thing
 worth doing with this firmware.
 
+## Round 47 — same annotation pass, moved to bank 3
+
+Continued Round 46's approach in `common_bank3.bin` (995 functions).
+Most of `CODE:0000`-`0x1087` is the already-documented bank-select stub
+table (Round 10) at its usual 6-byte stride — Ghidra's auto-analysis
+has split it into ~200 individual `FUN_CODE_*` entries, but renaming
+each one would be noise, not insight; it's already understood and
+named as a group. Focused effort on the genuinely unexamined stretch
+instead: `CODE:4254`-`0x5014`, the run of functions
+`subsystem_init_chain_real_not_vestigial` (Round 43) calls.
+
+**Nuance to Round 43's finding, not a reversal**: several of that
+chain's callees — `init_stub_dead_end_a` through `_d` (`4254`, `42e2`,
+`486a`, `4b0c`) and `init_stub_branch_then_dead_end` (`4d42`) — turned
+out to be thin wrappers that set a few registers/XDATA scratch values
+and then dead-end into already-known `NOP`-sled aliases (one more
+alias found and renamed in the process: `2cd1` →
+`nopsled_to_reset_interrupts_alias15`). Round 43's characterization of
+the chain as "genuinely real, substantial" still holds overall — the
+real work (`port_table_init_and_intr_priority_cfg`'s `>=5` branch,
+Round 43) is still real — but not every individual callee in it is
+doing meaningful work; this bank mixes real and vestigial code far
+more densely than it first looked. `intr_priority_sfr_cfg_real_branch`
+(`CODE:61e2`, Round 43's unreachable-mislabeled interrupt-priority
+code) finally got a name to match its earlier characterization.
+
+**One function worth a second look**: `conditional_software_reset_trigger`
+(`CODE:45b4`) calls `trigger_software_reset_b` (Round 46) under some
+condition — an actual conditional path to a software reset, not yet
+traced to find what condition triggers it.
+
+**Spot-checked further into the bank** (`CODE:b121`-`fb2b`) and found
+the same pattern continuing: `ba00`/`be00` set up the far-pointer-style
+`R3:R2:R1` registers and call `0x29a0` (an already-known dead alias),
+`c10f`/`fd24`/`fb12` dead-end immediately. Two functions in this range
+(`CODE:d284`, `de48`) are too large to disassemble in one call and
+weren't examined this round — flagged for a dedicated pass (likely via
+a subagent, to keep the raw disassembly out of the main session) rather
+than skipped silently.
+
 ## Reproducing this
 
 ```powershell
