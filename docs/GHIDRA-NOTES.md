@@ -3895,6 +3895,40 @@ instructions would have set up, then jumps in partway), or this
 project's far-pointer tag:hi:lo decoding is slightly off for this one
 call site. Flagged honestly as unresolved rather than picking one.
 
+## Round 57 — the keyword matcher's only caller is the init chain: it's boot-time parsing, not request-time
+
+Went back to the dispatcher question from a different angle: instead
+of searching for callers of the CGI table directly (exhausted,
+Rounds 11-45), checked who calls **into** the keyword-matcher cluster
+(Round 18/54) that a fresh-looking `caseD_*` jump table led to.
+`get_xrefs_to(CODE:fd24)` (the cluster's entry in bank 6) returns
+exactly one caller: `CODE:54d4`, inside `boot_init_sequence` — Round
+43's `subsystem_init_chain_real_not_vestigial`, the one real,
+substantial chain this project has found with a clean (if itself
+unreachable) call structure.
+
+**This settles what kind of parsing the keyword matcher does, even
+though it doesn't settle who ever runs it.** It's called once, from
+deep inside the boot/subsystem-init sequence, not from anywhere
+resembling live HTTP request handling — directly confirming the
+suspicion Round 18's own write-up raised ("consistent with a boot-time
+text config/keyword parser... rather than a live request-time HTTP
+header parser"), now with an actual caller instead of just a guess
+from context. The call chain is: `thunk_FUN_CODE_5400` (no static
+caller, Round 43) → `boot_init_sequence` → `fd24` → the keyword-matcher
+cluster. The matcher itself is doing real work on boot — most plausibly
+parsing NVRAM-style `key=value` configuration text — but it inherits
+the init chain's own unreachability, so this doesn't produce a new
+entry point into the firmware, just a clearer picture of what the
+already-known unreachable chain spends its time doing once (if) it
+runs.
+
+Did not attempt to decode the exact keyword(s) being matched this
+round (would need careful manual tracing of which `XRL`/`CJNE` chains
+correspond to one character-by-character comparison each, easy to get
+wrong without more care than this pass used) — flagged as a specific,
+tractable follow-up rather than guessed at.
+
 ## Reproducing this
 
 ```powershell
