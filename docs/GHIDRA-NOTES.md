@@ -2983,6 +2983,68 @@ subsystem (NSDP TLV handling and TFTP) and its "Plus Utility" web toggle,
 and replaces discovery with a new UPnP/SSDP stack and its own
 "Switch Discovery" toggle, down to renaming the factory-reset hook.
 
+## Round 36 — the UPnP swap reaches into the CGI table bank itself, plus one unrelated fix
+
+Finished the full-bank string diff by checking every bank Round 35 didn't
+cover in detail (`0`, `2`, `3`, `4`, `8`, `9`, `13`-`16`). Most are pure
+noise (binary bytes that happen to fall in the printable ASCII range, or
+the routine `?a1.6.0.11`→`?a1.6.0.15` cache-busting suffix on every page's
+script/style tags) — but bank 2 is not noise.
+
+**`/plus_utility.cgi` and `/switch_discovery.cgi` sit in the same literal
+CGI path-string table this project has tracked since Round 7**
+(`CODE:c9ba`, bank 2 — `FINDINGS.md`'s "CGI/page table" node). Confirmed
+by direct offset lookup: `1.6.0.11`'s `/plus_utility.cgi` sits at bank-2
+offset `0x4abe`, neighbored by `/backup_conf.cgi`, `/restore_conf.cgi`,
+and `/ip_source.cgi`; `1.6.0.15`'s `/switch_discovery.cgi` sits at
+`0x4af5` in the same table block, neighbored by `/device_reboot.cgi`,
+`/factory_default.cgi`, and `/fwug.cgi` (the table was resorted/rebuilt,
+not edited in place — consistent with every other bank's broad diff this
+pair shows). This is the first time this project has pinned a *named*
+literal route change inside the long-standing, still-not-fully-wired CGI
+table, rather than only the table's existence and address.
+
+**Bank 2 also gained the UPnP/SSDP protocol-handling strings themselves**
+(not just the web page), confirming bank 2 is the implementation bank for
+both the existing httpd/CGI table and the new UPnP responder, not just
+their shared string pool: `"web_process  upnp packet failed!"`,
+`"web_process  upnp ssdp search packet failed!"`, `"/rootDesc.xml"`,
+case-variant `M-SEARCH`/`MAN: "ssdp:discover"`/`HOST:
+239.255.255.250:1900` request-line fragments (the SSDP request parser
+clearly tolerates multiple header-casing/spacing variants — a defensive,
+not merely template, implementation), and **two distinct socket-error
+string sets** — `"upnp: Error - alloc/bind socket failed!"` vs.
+`"upnp communite: Error - alloc/bind/listen socket failed!"` (sic,
+likely "communicate") — suggesting two separate pieces: a
+listener/responder and a periodic announce/notify sender, matching
+bank 3's new `"NOTIFY * HTTP/1.1"` string (the switch sends its own SSDP
+`ssdp:alive` announcements, not just answers `M-SEARCH`) and bank 4's new
+XML/HTTP-header literals for serving `rootDesc.xml` (`"<?xml
+version=\"1.0\"?>"`, `"Content-Type: text/xml; charset=\"utf-8\""`, the
+MAC-to-UUID hex-formatting string). Bank 9 gained
+`help_switch_discovery.html`, matching bank 12's new UPnP help page
+(Round 35) — the full feature (route, handler, protocol strings, help
+page) landed together, as expected for one coordinated release.
+
+**One unrelated finding, flagged separately so it doesn't get conflated
+with the NSDP/UPnP story:** bank 15 gained three new input-validation
+error strings with no UPnP/NSDP connection — `"Invalid combination of IP
+Address and Subnet Mask."`, `"Invalid combination of gateway IP address
+and subnet mask."`, `"Switch IP address and gateway IP address cannot be
+the same."` — a defensive validation improvement to the web UI's static
+IP configuration form, added somewhere in the same `1.6.0.15` build.
+Whether this corresponds to a specific disclosed issue hasn't been
+checked; noted here so it isn't lost, not yet written into
+`SECURITY-ANALYSIS.md`.
+
+This appears to exhaust what a per-bank string diff of this pair can
+find — every remaining unexplained byte-diff in the ~20 banks not
+discussed in Round 34-36 is either version-string noise or binary
+content (images, compressed data) that a printable-ASCII string filter
+can't characterize further; getting past that would need the per-bank
+decompile-diff this project has otherwise relied on real hardware or
+emulation to avoid doing exhaustively.
+
 ## Reproducing this
 
 ```powershell
