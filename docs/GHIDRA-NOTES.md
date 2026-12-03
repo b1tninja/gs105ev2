@@ -43,8 +43,9 @@ flowchart TD
     R26["Round 26<br/>Real 8052 interrupt vector table confirmed;<br/>IE1 handler (FUN_CODE_30f7) decompiled --<br/>Round 12's Set-Cookie lead stays open<br/>(proximity to it was a false connection)"]:::open
     R27to30["Rounds 27-30<br/>NIC datapath confirmed via datasheet +<br/>real FIFO SFRs (RXDAT/TXDAT @0xE2-F7);<br/>every reachable hardware-status function<br/>checked is real code with NO static caller --<br/>a consistent, converging result, not a gap"]:::deadend
     R31["Round 31<br/>The switch is live! Found at 192.168.1.73,<br/>running 1.6.0.6 -- a THIRD firmware build<br/>this project hadn't analyzed. Round 7's CGI<br/>table confirmed real on hardware; found a<br/>live hidden debug login (/loginhidden.cgi)"]:::done
+    R32["Round 32<br/>Built reproducible fw_carve.py/fw_compare.py;<br/>found 6 more firmware versions (2018-2026);<br/>Admin1NtgrDebugUser confirmed present in<br/>EVERY ONE, surviving 3 security-fix releases"]:::done
 
-    R1 --> R2 --> R3 --> R4 --> R5 --> R6 --> R7 --> R8 --> R9 --> R10 --> R11 --> R12 --> R13 --> R14 --> R15 --> R16 --> R17 --> R18 --> R19 --> R20 --> R21 --> R22 --> R23 --> R24 --> R25 --> R26 --> R27to30 --> R31
+    R1 --> R2 --> R3 --> R4 --> R5 --> R6 --> R7 --> R8 --> R9 --> R10 --> R11 --> R12 --> R13 --> R14 --> R15 --> R16 --> R17 --> R18 --> R19 --> R20 --> R21 --> R22 --> R23 --> R24 --> R25 --> R26 --> R27to30 --> R31 --> R32
 ```
 
 Green = confirmed finding. Yellow = blocked, resumed later. Red = a lead
@@ -2732,6 +2733,80 @@ played. **The hidden debug login path, and the string next to it, are
 not something this project inferred or guessed at — they are
 confirmed, by direct byte search, to be compiled into the exact
 firmware running on the live switch.**
+
+## Round 32 — diffing the newly-found version pairs; the debug string survives every release since 2018
+
+Found and downloaded 6 more `1.6.0.X` versions by probing NETGEAR's
+server directly (every number `1`-`26`, see
+[`FIRMWARE-FORMAT.md`](FIRMWARE-FORMAT.md)'s version-history table).
+Used the new `tools/fw_carve.py`/`tools/fw_compare.py` (built this
+round specifically so this kind of comparison doesn't have to be
+redone by hand again) to diff the two most interesting pairs the
+release notes flagged: `1.6.0.10`→`.11` ("security vulnerability
+fixes", a ~203 KB size drop — the single biggest change in the whole
+series) and `1.6.0.11`→`.15` (the exact release that removed NSDP).
+
+**`1.6.0.10`→`.11`: six entire banks (20-25) disappeared.**
+`1.6.0.10`'s payload carves into **26 banks (0-25)**; every version
+from `.11` onward settles at 20 (0-19), matching what Round 23 already
+established for `1.6.0.25`. Per-bank byte-diff between the two
+versions' shared banks 0-19 shows a sharp split: banks `1`, `4`-`8`
+are untouched (`<1%` different — just the same relocation-style shifts
+Round 31 already saw between `.25` and `.6`), while bank `0` (`78.5%`),
+`2` (`39.6%`), `3` (`32.4%`), and **every bank from `9` through `19`
+(`75%`-`99%`)** changed substantially. The six banks that vanished
+entirely (`20`-`25`, extracted and read with `strings`) contained: **the
+literal strings `"SCC_TFTP: Error - alloc socket failed!"` and
+`"SCC_TFTP: Error - bind socket failed!"`** — directly matching
+`1.6.0.10`'s own release notes ("Added a control option to disable or
+enable file transfer via TFTP... Default is Disable"), so this is very
+likely the TFTP feature's own code being removed as part of ".11"'s
+"security vulnerability fixes"; page templates for the rate-limit and
+access-control settings pages and the help-page frame (one, oddly,
+still versioned `?a1.6.0.9` — a stale cache-busting suffix left over
+from an earlier internal build); QoS-related localization strings
+(`"s115"`-`"s119"`); and one Photoshop-exported PNG. **This looks like
+a broad web-asset rebuild bundled with the TFTP removal, not one
+isolated change** — the scale of what moved (essentially all of banks
+9-19) is consistent with recompressing/relaying out the whole asset
+set, which shifts byte-for-byte content throughout even for an
+unrelated single-file change.
+
+**The hidden debug-account string is in the removed bank 20, too** —
+and that's where checking its presence across every available version
+became worthwhile.
+
+**`"Admin1NtgrDebugUser"` is present, byte-for-byte, in every firmware
+version this project has**: `1.6.0.3` (2018) through `1.6.0.25` (2026)
+— nine releases, eight years, surviving three releases explicitly
+labeled as security fixes (`.4`, `.10`, `.11`) and the release that
+removed NSDP (`.15`). It moves banks and offsets across versions (it's
+in bank 20 in `.3`/`.6`/`.10`, a different offset after the `.11`
+asset-layout rebuild, and stays at that same offset through `.15`,
+`.21`, and `.24`, shifting slightly again in `.25`), but the literal
+string itself never disappears. This substantially raises the
+significance of Round 22's original find and this session's live
+confirmation (Round 31): **this isn't a one-off leftover from a single
+build — it's present in every NETGEAR release this project can check,
+across explicit security-hardening passes, for at least eight years.**
+See `SECURITY-ANALYSIS.md` item 6 for the updated write-up.
+
+**`1.6.0.11`→`.15` (the NSDP-removal release): the vector table itself
+shifts**, unlike the `.10`→`.11` pair where every checkpoint matched
+exactly. `TF0`'s target moves from `0x2e81` to `0x2e75` and `IE1`'s
+from `0x30ac` to `0x30a0` — small (12 and 12 bytes respectively) but
+real, unlike the pure-relocation noise seen elsewhere. `19,801` of
+`32,768` COMMON bytes differ (`60%`, vs. `.10`→`.11`'s `34%`),
+consistent with NSDP's removal touching genuinely shared/common code
+more than the `.10`→`.11` pair's largely banked-content changes. A
+short search for the NSDP UDP port numbers (`63321`-`63324`) as raw
+2-byte values across these builds was **inconclusive and not trusted**
+— the same port-number bytes turn up at identical offsets in `.15`
+and `.21` even though NSDP is confirmed removed there, confirming (as
+Rounds 25/28 already found with other short patterns) that a 2-byte
+search is too short to be reliable. Tracing exactly what changed in
+`.11`→`.15`'s COMMON region needs a real decompile-diff, not attempted
+this round.
 
 ## Reproducing this
 

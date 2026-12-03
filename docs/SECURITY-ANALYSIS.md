@@ -128,7 +128,14 @@ These are properties of the design, not bugs awaiting a fix.
    exact firmware the live switch runs, and `"Admin1NtgrDebugUser"` sits
    in bank 20 alongside `"login.css"`/`"hiddenPage"` — the same bank that
    holds this build's login/hidden-login page template. See
-   `GHIDRA-NOTES.md` Round 31 (continued).
+   `GHIDRA-NOTES.md` Round 31 (continued). **Checked across every firmware
+   version this project has (Round 32): `"Admin1NtgrDebugUser"` is present,
+   byte-for-byte, in all nine — `1.6.0.3` (2018) through `1.6.0.25`
+   (2026) — surviving three releases explicitly labeled as security fixes
+   (`.4`, `.10`, `.11`) and the release that removed NSDP (`.15`).** This
+   is not a one-off leftover from a single build; it has persisted
+   through every security-hardening pass NETGEAR has shipped for this
+   model across at least eight years.
 
 **Realistic attacker.** Everything above is exploitable only by someone who can
 reach the management IP or see its traffic, which in practice means being on the

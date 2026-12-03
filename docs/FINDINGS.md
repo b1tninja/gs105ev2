@@ -19,7 +19,7 @@ flowchart TD
     DEV["1. Device & silicon<br/>RTL8367N + on-die 8051 -- CONFIRMED"]
     FW["2. Firmware<br/>container + bank layout -- CONFIRMED<br/>CGI table + bank-select SFR found<br/>full interrupt vector table decompiled --<br/>one real hardware trigger (IE1, likely<br/>frame-RX) found into bank 3's live code;<br/>dispatcher itself -- still OPEN<br/>-- analyzed 1.6.0.25/.4, NOT yet 1.6.0.6<br/>(the version actually running, Round 31)"]
     PROTO["3. Protocol & library<br/>NSDP reimplemented, unit-tested<br/>NSDP discovery CONFIRMED gone on 1.6.0.6<br/>(Round 31, live); reads/writes still<br/>unverified against hardware via NSDP<br/>UPnP/SSDP client added, unverified"]
-    SEC["4. Security posture<br/>known CVEs patched by 1.6.0.25<br/>mgmt-plane design weak by nature<br/>+ hidden debug login CONFIRMED LIVE,<br/>plaintext password, Round 31"]
+    SEC["4. Security posture<br/>known CVEs patched by 1.6.0.25<br/>mgmt-plane design weak by nature<br/>+ hidden debug login CONFIRMED LIVE,<br/>plaintext password (Round 31) --<br/>debug-account string present in ALL 9<br/>known fw versions, 2018-2026 (Round 32)"]
     VLAN["5. VLAN isolation plan<br/>drafted -- blocked on infra answers"]
     LIVE["6. Live switch<br/>FOUND, 192.168.1.73, fw 1.6.0.6<br/>(Round 31) -- read-only HTTP probing<br/>only so far, no NSDP reply, no writes.<br/>1.6.0.6 carved + byte-compared to<br/>1.6.0.25: same codebase, confirmed"]
 
@@ -283,11 +283,15 @@ absent on this firmware).
 - **Treat the switch as a VLAN tagger, not a security boundary.** Keep its
   management interface on a trusted VLAN only, never on an untrusted/personal
   segment or the internet.
-- **A hardcoded-looking debug-account string was found in firmware 1.6.0.25**
-  (`"Admin1NtgrDebugUser"`, Ghidra Round 22) — present in the login page's
-  bank, but its apparent comparison routine calls into code this project
-  separately established is dead/excluded, so there's no static evidence it
-  works. Unconfirmed either way without hardware; see
+- **A hardcoded-looking debug-account string, `"Admin1NtgrDebugUser"`,
+  is present in every firmware version this project has** — nine
+  releases, `1.6.0.3` (2018) through `1.6.0.25` (2026), surviving three
+  releases explicitly labeled as security fixes and the release that
+  removed NSDP (Ghidra Rounds 22, 31, 32). A real, live, reachable hidden
+  login endpoint (`/loginhidden.cgi`, plaintext password) gating the
+  factory MAC-burn page was confirmed on the live device (Round 31) —
+  whether this specific username authenticates is still unconfirmed (this
+  project has not attempted a login). See
   [`SECURITY-ANALYSIS.md`](SECURITY-ANALYSIS.md) §2 item 6.
 
 ## 5. VLAN isolation plan — [`VLAN-PLAN.md`](VLAN-PLAN.md)
