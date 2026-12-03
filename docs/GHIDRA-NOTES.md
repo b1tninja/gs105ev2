@@ -3316,6 +3316,76 @@ error strings that a stray conflicting-instruction definition blocked
 from a clean retype, with a note that `0xca00`-`0xd690` in that program
 is data, not code, regardless of what the listing shows there.
 
+## Round 43 — continuing the walk: Round 30's HIFLG/FIFLG lead isn't vestigial, it's a real init chain with a real caller
+
+Applied Round 42's "keep walking, don't stop at the first dead end"
+lesson to Round 30's other open lead: `FUN_CODE_5596`, the `HIFLG`/
+`FIFLG`-reading function with "no caller found." Walking it instead of
+re-stating that conclusion turned up a genuinely different picture from
+`IE1`'s — **not everything in this firmware is vestigial scaffolding.**
+
+**`FUN_CODE_5596` jumps (not calls) into the middle of a much bigger
+function, `FUN_CODE_5014` (body `CODE:5014`-`5116`), at `CODE:5044`.**
+`5014` **does have a real caller**: `FUN_CODE_5400` at `CODE:54ae`
+(confirmed via `get_xrefs_to`) — the first caller found anywhere in this
+whole project's dispatcher search for a function that isn't itself a
+known interrupt-vector target. `FUN_CODE_5400` itself is **a genuinely
+real, substantial subsystem-init call chain**: it calls roughly twenty
+real functions (`func_0x1f79`, `func_0x40e8`, `FUN_CODE_4254`,
+`FUN_CODE_141b`, `FUN_CODE_144b`, `FUN_CODE_1493`, `FUN_CODE_1481`,
+`FUN_CODE_148d`, `FUN_CODE_15f5`, `FUN_CODE_19eb`, `FUN_CODE_1c73`,
+`FUN_CODE_2c81`, and more), busy-waits on a shared XDATA flag pair, then
+runs an 8-iteration loop that looks like per-port table initialization
+(8 slots — more than this switch's 5 physical ports, so likely including
+CPU/reserved slots) before tail-jumping into the shared
+`reset_interrupts_and_serial_baud` epilogue. **This is reached via a
+thunk** (`thunk_FUN_CODE_5400`, `CODE:55dd`, a plain `AJMP`) — but the
+thunk's own caller is still not found: `get_xrefs_to` returns nothing,
+and (since `AJMP` targets are *page-relative*, not absolute — a detail
+this project's byte-pattern searches have never accounted for) a
+dedicated check computed every already-disassembled `AJMP`/`ACALL`
+instruction's real page-relative target and compared it against
+`0x55dd`: zero matches. This is a genuinely new search method, not a
+repeat of the `MOV DPTR` searches tried before — but it's an honest,
+incomplete negative result, since it only covers instructions Ghidra has
+already disassembled in this one program, not the full firmware.
+
+**`FUN_CODE_5014` itself has a real branch the decompiler wrongly calls
+unreachable.** Past the dead `stub_reads_txflg_ignores_fake_args` calls
+(same confirmed no-op as Round 42), it computes a 16-bit value and
+compares it against 5. The `< 5` path tail-jumps into another `NOP`-sled
+epilogue alias — dead, consistent with Round 42. But the `>= 5` path
+(`CODE:61e2`, which Ghidra's decompiler output literally labels
+`/* WARNING: Removing unreachable block */` — **wrong**, it's reachable
+via the `JC`/fallthrough just before it) is **real, substantial code**:
+it reads/writes an XDATA structure at `0x1a82`-`0x1a91`, does a `MUL AB`
+and bit-shifts, and writes a 5-byte run into SFRs `0xb3`-`0xb7`
+(`IPH1`, two unlabeled/reserved bytes, then `IPH0` — the 8051's extended
+interrupt-priority registers), ending in a busy-wait (`MOV A,0xb7; JNZ
+...`) before tail-calling yet another epilogue alias. **Flagged, not
+swept under the rug: that busy-wait is on a plain configuration
+register, not a self-clearing hardware flag** — if the computed value
+written there is ever nonzero, this would hang. Whether real execution
+can reach that state has not been determined.
+
+**This revises the overly broad reading of Round 42's result.** Round
+42 showed `IE1`'s "TCP/protocol-state init" doesn't hold up — but that
+doesn't mean *everything* unreached-by-static-search in this firmware
+is dead code. `FUN_CODE_5400`/`5014` is real, substantial,
+previously-untraced subsystem-init logic with an actual caller chain —
+it's just that the chain still dead-ends at one `AJMP` thunk whose own
+caller needs a search method (page-relative `AJMP`/`ACALL` resolution
+across the *whole* firmware, not just one already-analyzed program) this
+project hasn't fully run yet. That's the concrete next step, not another
+"data-driven, unknowable" shrug.
+
+**Ghidra markup applied this round**: renamed `FUN_CODE_5400` →
+`subsystem_init_chain_real_not_vestigial`, `FUN_CODE_5014` →
+`port_table_init_and_intr_priority_cfg`, `FUN_CODE_5596` →
+`hiflg_fiflg_gate_into_port_table_init`, with plate comments recording
+the real findings and caveats above, and a disassembly comment at
+`CODE:61e2` correcting the decompiler's wrong "unreachable" label.
+
 ## Reproducing this
 
 ```powershell
