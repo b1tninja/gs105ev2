@@ -2859,6 +2859,63 @@ carved and imported for each version). Finding the actual removed
 code would mean importing and diffing the full bank set for `.11` and
 `.15`, not just bank 0 — not attempted this round.
 
+## Round 34 — full bank diff of `1.6.0.11`→`.15`: found `scc.c`, the NSDP TLV handler, deleted whole
+
+Round 33 ruled out the shifted `TF0`/`IE1` vector targets as the NSDP-removal
+site and left "needs the full bank set, not just bank 0" open. Byte-diffed
+all 20 already-carved banks (`tools/fw_carve.py`, no `--common-only`)
+between `1.6.0.11` and `.15`: every bank changed substantially (`10%`-`95%`
+differing, median around `60-70%`), far more pervasive than the `.10`→`.11`
+pair's sharp split (untouched banks vs. six banks deleted outright) — this
+pair is a broad relink, not a localized change, so per-bank diff percentage
+alone couldn't point at a single bank.
+
+**The literal ASCII string `"NSDP"` is the better signal than vector
+checkpoints or diff percentages: it occurs exactly once in `1.6.0.11`'s
+`payload.bin`, and zero times in `1.6.0.15`'s** — confirming Round 6's
+`1.6.0.25` finding (0 occurrences) now has a documented transition point,
+not just an end state. That one occurrence is in **bank 1**, at payload
+offset `0xf1a`, inside a run of C-string literals that includes the exact
+source path **`..\..\common\src\app\scc\scc.c`** — the vendor's own name
+for the NSDP handler is **"SCC"**, the same prefix Round 32 already found
+in the `.10`→`.11` TFTP-removal strings (`"SCC_TFTP: Error - alloc socket
+failed!"`), confirming TFTP and NSDP are both children of one `scc`
+subsystem, removed in two separate release cycles. The surrounding strings
+are unmistakably the NSDP TLV `get`/`set` handler: `"NSDP packet length is
+incorrect!"`, `"[SCC] process exceed pakcet len on get/set request"`,
+`"[SCC] exceed max nsdp send buff"`, `"unknow extend tlv type=%u"`,
+`"process set nsdp tlv failed, type=%u, status=%u"`, plus TLV-specific
+errors for VLAN (`"Default_VLAN"`, `"unkown/unknow set vlan tlv type/%u"`),
+IGMP snooping (`"try to enable/disable(%u) igmp snooping for vlan %u"`,
+`"enable/disable (%u) block unknow multicast"`), QoS (`"[scc error] qos
+mode error %d"`), and broadcast-storm control (`"SCC broadcast strom
+control mode error"`) — this is the TLV `set` path specifically, i.e. the
+**write** side of NSDP (`LIBRARY.md`'s gated `allow_write=True` API), not
+only the discovery broadcast responder.
+
+**None of this string block survives in `1.6.0.15`, and it wasn't just
+moved.** Searched every `.15` bank for each distinctive string
+(`"SCC: Error"`, `"scc.c"`, `"lwps_sendto"`, `"Default_VLAN"`,
+`"igmp snooping"`, `"broadcast strom"`): `"SCC: Error"`, `"scc.c"`,
+`"igmp snooping"`, and `"broadcast strom"` are gone entirely (zero
+occurrences anywhere in the `.15` image); `"lwps_sendto"` and
+`"Default_VLAN"` each still occur exactly once, but relocated to
+**bank 0** and **bank 6** respectively — generic helper/web-UI-config
+strings reused by unrelated code, not remnants of `scc.c`. Dumping
+`.15`'s bank 1 at the same payload offset (`0xe00`-`0x1200`) shows ordinary
+8051 instruction bytes where `.11` had the string table — the string pool
+itself is gone, not relocated, consistent with the whole `scc.c` translation
+unit being dropped from the link rather than disabled by a flag.
+
+**This settles the open question from Round 32/33 and sharpens NETGEAR's
+own release note.** NETGEAR's notes describe `1.6.0.15` as removing "NSDP
+discovery"; this firmware-level evidence shows the removal was total — the
+TLV `get`/`set` handler covering VLAN, port, QoS, IGMP, and broadcast-storm
+settings is gone along with the discovery responder, all from one deleted
+`scc.c`. See `NSDP-PROTOCOL.md`'s "Current-firmware caveat" for the
+user-facing writeup of what this means for `LIBRARY.md`'s write API on
+firmware `1.6.0.15`+.
+
 ## Reproducing this
 
 ```powershell

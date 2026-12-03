@@ -142,5 +142,22 @@ NETGEAR's own GS105Ev2 release notes state that **NSDP discovery was removed
 starting firmware 1.6.0.15** in favor of UPnP-based discovery via the newer
 NETGEAR Discovery Tool / Insight app. A switch already updated past 1.6.0.15
 will not answer the query above even though it is reachable on the LAN by
-other means (web UI, ARP). This has not yet been confirmed against this
-project's own hardware.
+other means (web UI, ARP). This project's own live switch (firmware
+`1.6.0.6`, predating `.15`) still returned nothing to an NSDP discovery
+probe during Ghidra-assisted testing — see `GHIDRA-NOTES.md` Round 31 for
+that unresolved discrepancy.
+
+**This is not just "discovery" being disabled — the entire NSDP protocol
+module was deleted, read and write TLVs included.** Firmware-level
+decompile-diffing (`GHIDRA-NOTES.md` Round 34) found the exact source file
+behind this: `1.6.0.11`'s bank 1 carries the literal path
+`..\..\common\src\app\scc\scc.c` alongside the string `NSDP packet length
+is incorrect!` and TLV-handler error strings covering VLAN
+(`Default_VLAN`, `unkown vlan tlv type=%u`), IGMP snooping, QoS mode, and
+broadcast-storm control — i.e. the *write* side of NSDP (TLV `get`/`set`
+for the exact fields `LIBRARY.md`'s gated write API covers), not only the
+discovery broadcast responder. None of this string block, or the literal
+`"NSDP"` signature itself, survives anywhere in `1.6.0.15`'s firmware
+image. So on `1.6.0.15`+, this project's `allow_write=True` NSDP path has
+nothing on the switch side left to talk to, not merely a silent discovery
+responder — confirmed by firmware analysis, not just release notes.
