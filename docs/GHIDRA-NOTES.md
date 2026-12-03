@@ -3105,6 +3105,55 @@ project has through the current `1.6.0.25` — not a flag that gets
 flipped back, and not revisited again at the string level in three
 subsequent releases.
 
+## Round 39 — a second genuine indirect-jump site, still statically unreachable; no dispatcher table found
+
+One more static pass before conceding Round 37's negative result again:
+hunted bank 2 for a computed-jump *table* (not just a single reference)
+that might index into the CGI path strings or the UPnP error strings.
+**Caveat:** this pass ran against whichever `common_bank2.bin.0` Ghidra
+instance was already open and pre-analyzed (119 functions) going into
+this round — it does *not* contain `/switch_discovery.cgi` or
+`/plus_utility.cgi` at the file offsets Round 36 used, meaning it isn't
+confirmed to be the exact same `1.6.0.15` carve. Treat the addresses
+below as "some bank-2 build this project has looked at before," not
+verified against this session's own `v15` directory.
+
+Scanned every instruction in that program: 97 `JMP @A+DPTR` sites, 421
+`MOV DPTR,#imm` sites. **Zero of the `MOV DPTR` immediates land in
+`0xc900`-`0xd700`** (the CGI-table/string-pool range) — the same
+negative result as Round 37, reproduced independently on this build.
+
+The `JMP @A+DPTR` sites aren't scattered, though — ~30 of them cluster in
+one `~0x450`-byte span, `CODE:ca5b`-`cec2`, almost entirely one function
+(`FUN_CODE_cb75`). Ghidra's decompiler resolves this far enough to be
+informative: it's a **real, decompiler-acknowledged indirect-jump
+mechanism** — the function takes a `code *UNRECOVERED_JUMPTABLE`
+parameter and dispatches through it at multiple points, with the
+decompiler explicitly logging `"Could not recover jumptable... Too many
+branches"` at each site rather than silently fabricating one (the kind
+of honest failure this project's far-pointer-mirage rule looks for,
+confirming this isn't another mirage). But it doesn't lead anywhere: the
+table address is a function *parameter*, not a static constant, so
+there's no fixed address to search for; the function's body is dense
+single-byte XOR masking against small constants (`0x69`, `0x65`, `0x6a`,
+`0x5f`, `0x75`, `0x4c`) on local memory, reading more like an obfuscated
+checksum/TLV-field decoder — plausibly related to the XOR password
+obfuscation `NSDP-PROTOCOL.md` already documents — than a URL router;
+and its 7 call sites are all local to the same ~0x450-byte block, with
+**no static caller found for the block's own entry point** (`ca5b`) —
+the identical wall every other lead in this search has hit.
+
+**Doesn't change the standing conclusion — if anything it sharpens it.**
+This project now has two independently-found, decompiler-confirmed
+genuine indirect-jump mechanisms in this firmware (the bank-select
+trampoline at `CODE:025c`, Round 10, and this one), and *both* are
+unreachable by static call-site search. The dispatch mechanism this
+project has been looking for since Round 11 isn't a mirage and isn't
+nonexistent — it's consistently, specifically the one thing static
+analysis of this firmware cannot resolve, no matter which bank or
+feature is examined. Real-hardware tracing or emulation remains the
+only path past this, per `FINDINGS.md`'s dispatcher row.
+
 ## Reproducing this
 
 ```powershell
