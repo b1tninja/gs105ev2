@@ -3929,6 +3929,34 @@ correspond to one character-by-character comparison each, easy to get
 wrong without more care than this pass used) — flagged as a specific,
 tractable follow-up rather than guessed at.
 
+## Round 58 — checking the handoff into the keyword matcher: no deliberate jump-table setup either
+
+Followed up Round 57 immediately: if `boot_init_sequence` really hands
+the keyword matcher a jump table of real handlers, finding those
+handlers could reveal what each matched keyword actually *does*. Read
+the call site itself (`CODE:54cd`-`54d4`, immediately before
+`LCALL 0xfd24`) to check.
+
+**No deliberate setup exists.** The instructions right before the call
+are `MOV R7,#0xf; MOV R6,#0x13; LCALL 0x3141` — a call to the confirmed
+no-op stub (Round 42), not a jump-table load — and then `LCALL 0xfd24`
+immediately follows with no `DPTR`/register load specific to a table
+pointer. The `UNRECOVERED_JUMPTABLE_00` parameter Ghidra's decompiler
+shows for `fd24`/`CODE:8045` is, going by the project's standing
+far-pointer/fabricated-signature rule, most likely another instance of
+that same mirage — built from whatever register state happens to
+survive the preceding dead call, not a deliberately-passed table.
+
+**This tempers Round 57 without reversing it.** `boot_init_sequence`
+is still the keyword matcher's only real caller, and it's still called
+at boot rather than at request time — that stands. But the matcher's
+internal dispatch almost certainly resolves to garbage/leftover
+addresses when actually reached this way, consistent with everything
+else in this chain: real, well-structured source-level logic, wired to
+nothing meaningful at runtime. Not chasing the exact keyword strings
+further on this basis — there's no working dispatch target to connect
+them to even if decoded.
+
 ## Reproducing this
 
 ```powershell
