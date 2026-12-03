@@ -3809,6 +3809,37 @@ but finding the identical pattern twice, independently, in different
 banks makes it much more likely this is genuine, intentional,
 recurring firmware logic rather than an isolated oddity.
 
+## Round 54 — a promising lead (`caseD_0`/`caseD_92`/`caseD_eb`) turns out to be the already-known keyword matcher, now confirmed in bank 7 too
+
+Sampling bank 7's own content, `caseD_0`/`caseD_92`/`caseD_eb`
+(`CODE:7365`/`73f7`/`7450`) stood out immediately — Ghidra only
+auto-generates `caseN_X` names when it *successfully* resolves a jump
+table, unlike the "`Could not recover jumptable`" failure this project
+has hit everywhere else. `get_xrefs_to` confirmed a real
+`[COMPUTED_JUMP]` reference from `CODE:8079`, which looked like exactly
+the kind of genuinely-resolved dispatch worth chasing immediately.
+
+**It is real, and it's the already-documented case-insensitive keyword
+matcher** (the "~4 KiB cluster of mutually-recursive, jump-table-driven
+functions... taking a per-call-site jump table as an argument" found
+in bank 6's `keyword_matcher_cluster_entry`, `CODE:effe`, from an
+earlier round). Decompiling `CODE:8045` shows the same character-by-
+character comparisons against literal bytes (`0x61`/`'a'`,
+`0x68`/`'h'`, `0x65`/`'e'`, `0x6e`/`'n'`, `0x74`/`'t'`, ...) and the
+same `UNRECOVERED_JUMPTABLE_00` parameter passed in by the caller —
+this cluster really does contain dozens of real, resolved computed
+jumps, exactly as already documented; `caseD_0`/`92`/`eb` are three of
+the (reportedly 84) internal dispatch points within it, not a
+previously-missed top-level dispatcher.
+
+**Net result: this confirms the keyword-matcher cluster recurs in bank
+7 as well as bank 6**, consistent with Round 53's interrupt-priority
+finding — real, intentional logic genuinely does repeat across banks
+in this firmware. Worth remembering for next time: `caseN_X` naming is
+a strong, specific signal worth chasing immediately (unlike the usual
+"no xref found" dead ends), but check it against already-documented
+clusters before writing it up as new.
+
 ## Reproducing this
 
 ```powershell
