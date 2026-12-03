@@ -4036,6 +4036,87 @@ an emulation-based approach — isn't a shrug at this point; it's the
 only remaining category of approach this project hasn't tried, after
 60 rounds of exhausting the others.
 
+## Round 61 — tracing Round 26's "bank-3 default" byte by byte: another far-pointer mirage, and the vector is hardware-dead
+
+Went back to a specific claim rather than a new generic mechanism:
+Round 26 said the `TF2`/`EXF2` interrupt vector (`CODE:002b`, shared
+8052 vector for Timer-2 overflow / `T2EX` capture) does `MOV 0x96,#3`
+(select bank 3) then "a Timer-2-capture-driven byte copy" — framed as
+a deliberate boot-time default into bank 3 as the live operating bank.
+That framing was never traced past the `LJMP`. Traced it now,
+instruction by instruction, per the standing instruction to look at
+the pieces until nothing is left unknown.
+
+**The `LJMP` target is a mid-function landing, not a function start.**
+`CODE:002b` is `MOV 0x96,#3; LJMP 0x105a`. `0x105a` is *inside*
+`dead_tf2_vector_target_loads_str_9717_then_jumps_shared_copy`
+(`CODE:1057`, renamed this round from `FUN_CODE_1057`), which is itself
+only two instructions: `MOV DPTR,#0x9717; LJMP 0x119c`. The vector
+lands on the second instruction, skipping the `MOV DPTR` — so it
+enters with whatever `DPTR` happened to be left over from the
+interrupted code, not the string address `0x9717`.
+
+**`CODE:1057` is one of a 14-entry sibling family** (`CODE:1033`,
+`1039`, `103f`, `1045`, `104b`, `1051`, `1057`, `105d`, `1063`, `1069`,
+`106f`, `1075`, `107b`, `1081`, `1087` — found via `get_xrefs_to` on
+the shared tail), each the same two-instruction shape: load a
+different fixed string address into `DPTR`, then `LJMP` into the same
+shared tail. This is a smaller instance of the already-known
+fixed-string-table pattern (Round 15/16/26/44's `copy_fixed_string_
+fragment`), not a dedicated boot-sequencing routine.
+
+**The shared tail is a real, non-trivial far-copy engine** — renamed
+`far_copy_engine_movc_entry` (`CODE:1180`), `far_copy_engine_movx_to_
+movx_entry` (`CODE:1192`, reached via `thunk_FUN_CODE_1192`), and
+`far_copy_engine_movx_loop_tail_alias` (`CODE:119c`, the `TF2` landing
+spot). `0x1192`'s real entry sets up `DPTR` from `R2:R1`, reads one
+byte (`MOVX A,@DPTR`), then falls into the `0x119c` body, which writes
+that byte to a second pointer assembled via register `XCH` tricks
+(`MOVX @DPTR,A`), and loops `DJNZ R7` / `DJNZ R6` (a 16-bit count) —
+a genuine external-memory-to-external-memory copy loop, parallel to
+the already-known `bank_read_far_*` family, not vestigial in itself.
+But the `TF2` vector enters this loop at `0x119c` with none of the
+setup at `0x1192` having run, so every register it reads (`DPTR`,
+`R0`, `R2`, `R4`, `R6`, `R7`) is leftover garbage from whatever was
+executing when the interrupt fired — the same "far-pointer/byte-
+overlap mirage" this project has hit repeatedly (Round 42's `IE1`,
+the `CODE:3106` overlap), just applied to an interrupt vector instead
+of a direct call.
+
+**Checked whether the vector can even fire, rather than assuming
+either way.** Searched all encodings of a write to `IE` (`0xa8`) in
+`common_bank3.bin`'s `COMMON` region: two hits (`CODE:2fff`,
+`CODE:3140`), both `CLR A; MOV 0xa8,A` (optionally followed by
+`SETB 0xaf` = `EA` only) — `ET2` (`IE.5`) is never set by either.
+Then checked `T2CON` (`0xc8`): exactly one write, `CODE:3003`,
+`MOV 0xc8,#0x34` — `RCLK=TCLK=1` (Timer 2 is the serial baud-rate
+generator), `TR2=1` (running), `EXEN2=0`. Per 8052 architecture, `TF2`
+is never set by hardware while `RCLK` or `TCLK` is 1 (the baud-rate-
+generator mode suppresses the overflow flag), and `EXEN2=0` means the
+`T2EX`-capture path that would set `EXF2` is disabled too. So this
+vector is not just unenabled — it's **structurally unreachable**: even
+if `ET2` were set, neither flag that triggers it can ever assert given
+this `T2CON` value.
+
+**This corrects Round 26's framing without disputing its raw bytes.**
+`MOV 0x96,#3` is real, and it does get decoded correctly — but it
+never executes, because the vector that contains it never fires. Bank
+3 is not shown to be a deliberately-selected "live default operating
+bank" by this mechanism; that claim rested entirely on a dead vector
+landing in a copy engine with garbage inputs. Documented via a
+disassembly comment on `CODE:002b` and a plate comment on `CODE:3003`
+in `common_bank3.bin`, alongside the four renames above.
+
+**Net effect on the dispatcher question**: this closes off the "bank 3
+is permanently selected after boot, so no runtime dispatcher is
+needed" angle that this round set out to test — it doesn't hold up,
+for a different and more fundamental reason (the mechanism that would
+establish it never runs at all). The core tension from Round 59/60
+stands exactly as before: something must select a bank and execute its
+code for the live device's banked features (CGI table included) to
+work, and static analysis still hasn't found what. Real-hardware
+tracing or emulation remain the only untried categories.
+
 ## Reproducing this
 
 ```powershell
