@@ -2252,6 +2252,48 @@ table in this firmware is now: `RST`, `IE0`, `TF0`, `IE1`, and
 implemented. This closes the "map the remaining vectors" thread with a
 definitive answer rather than an open question.
 
+## Round 26 (continued again) — RST, IE0, TF0, and TF2 decompiled; vector table fully closed out
+
+Finished mapping the vectors by decompiling the targets of the four
+remaining real ones.
+
+**`RST@0x0000` and `IE0@0x0003` both land in a 20-entry jump table**
+(`CODE:0fb5`-`0x1030`), each entry the classic Keil idiom `MOV
+DPTR,#<address>; LJMP 0x1190` — and `0x1190` resolves to the *same*
+already-known `copy_fixed_string_fragment` (Round 15/16's confirmed
+copy helper; `0x1190` is simply an address inside that function's body,
+not a different function). So reset and the `IE0` external-interrupt
+handler both end up printing/copying a fixed string each — most likely
+a boot banner and a specific fault message respectively — through the
+project's already-understood string-copy mechanism. Nothing new about
+the dispatcher here, but it confirms this 20-entry table is a sibling
+of Round 15/16's 139-entry thunk table, reusing the identical "`MOV
+DPTR,#offset; LJMP <landing point>`" shape to reach the same helper
+from a different set of fixed strings.
+
+**`TF0@0x000B` resolves to the exact same `reset_interrupts_and_serial_
+baud` body as `IE1`'s neighbor-but-one, `0x2684`/`0x26bb`/etc. (Round
+25)** — i.e. Timer 0 overflow *is* the mechanism that drives this
+routine's baud-rate/interrupt-state work, which makes sense for a
+timer-ticked software UART and explains why that routine has so many
+real callers: it's genuinely the periodic serial-driver housekeeping
+tick, not vestigial plumbing.
+
+**`TF2/EXF2@0x002B`'s target (through `0x105a` → `FUN_CODE_1057` →
+`FUN_CODE_119c`) is a byte-copy loop that reads Timer 2's own capture
+register (`CPRL2`)** — Timer-2-specific data-move plumbing (likely a
+precision-timed capture/sample routine), unrelated to request routing.
+
+**All seven standard 8052 vector slots are now accounted for with
+decompiled confidence**: `RST`/`IE0` print fixed strings via the known
+copy helper; `TF0` runs the serial/baud housekeeping tick; `IE1` does
+TCP/protocol-state init plus a Timer 0 rearm; `TF2`/`EXF2` does a
+Timer-2-capture-driven copy and selects bank 3 on the way in; `TF1` and
+`RI`/`TI` are unused. None of the seven is, or leads directly into, the
+httpd/CGI dispatcher — this was a complete, successful mapping of the
+low-level interrupt infrastructure, not a new path to the dispatcher
+itself.
+
 ## Reproducing this
 
 ```powershell

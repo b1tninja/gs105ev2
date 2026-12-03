@@ -229,6 +229,14 @@ this project (the infra session, or having the unit in hand).
   `reset_interrupts_and_serial_baud` directly rather than waiting on a
   flag. The 8052 vector table for this firmware is now fully mapped:
   `RST`, `IE0`, `TF0`, `IE1`, `TF2`/`EXF2` real; `TF1`, `RI`/`TI` unused.
+  All seven decompiled with confidence: `RST`/`IE0` print fixed strings
+  through the already-known copy helper (a sibling 20-entry thunk table
+  to Round 15/16's 139-entry one); `TF0` drives the serial/baud
+  housekeeping tick directly, explaining its huge caller count; `IE1`
+  does TCP/protocol-state init; `TF2`/`EXF2` does a Timer-2-capture-
+  driven copy and selects bank 3 on the way in. None of the seven leads
+  to the httpd/CGI dispatcher — a complete, closed-out mapping of the
+  interrupt infrastructure, not a new path to the dispatcher itself.
 - **Unified overlay-based Ghidra program built** (Round 24): COMMON + bank
   0 as real memory, banks 1-19 as 19 overlay blocks in one program, each
   byte-verified against the already-carved per-bank images. 446 bank-region
