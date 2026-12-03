@@ -2535,6 +2535,42 @@ attached to three unrelated real functions (the dead-zone NOP-sled
 family, `copy_fixed_string_fragment`'s real thunk table, and now
 `cf56`) where only one of the three actually uses it.
 
+## Round 29 (continued again) — closing the loop on `FUN_CODE_0890`'s caller: the RST vector's real job is a boot self-test, not a mystery
+
+Picked up the other confirmed NIC lead: `FUN_CODE_0890` (reads
+`TXCNTH`) is called from inside `FUN_CODE_1016` — the RST vector's own
+target, previously only disassembled, not decompiled. Decompiling it
+properly (its real body spans `CODE:0ffb`-`CODE:1020`, reached by a
+backward `DJNZ` from `0x101c`/`0x101e` that Ghidra correctly folds into
+one function) resolves the whole "reset lands in a fixed-string-print
+table" puzzle from Round 26/27 cleanly: `FUN_CODE_1016(char param_1)`
+is a small retry-counter routine (`param_1` backed by `R5`) that, in
+the common case (`param_1` not `1` or `2`), calls `FUN_CODE_0890()` —
+reading `TXCNTH` — before falling through toward the string-print
+chain. **This is a boot-time TX-FIFO self-check** (confirm the transmit
+count is in the expected state at power-on) ahead of printing the boot
+banner, not application logic. It resolves Round 27's "why would RESET
+print a fixed string" question completely mundanely: RESET does a tiny
+hardware sanity check, then prints a banner. Nothing here is dispatcher-
+relevant; this closes out the RST-vector thread for good.
+
+**Status check, after nine rounds (21-29) have now exhaustively
+decompiled and verified every structural lead this project could find**:
+the bank-select trampoline (Round 25, confirmed unused), the dynamic
+far-pointer helpers (Round 25, confirmed unused), the complete interrupt
+vector table (Round 26, all seven decompiled — one real hardware
+trigger into feature code, `IE1`), the NIC's real register interface
+(Round 29, found and confirmed), and the specific functions reachable
+from it (`FUN_CODE_0890`/`cf56`/`b6be`, all now explained — one boot
+self-test, one unreachable due to caller mismatch, one still orphaned
+with no caller of its own). Every thread this round's NIC-port
+discovery opened has now either resolved to something mundane or
+dead-ended at an unreferenced caller. No new static-analysis avenue
+remains open that hasn't already been tried; the dispatcher search's
+status is unchanged from `FINDINGS.md`'s standing conclusion — reachable
+only through real-hardware tracing or an emulation-based cross-bank
+call-graph pass, neither of which this project has attempted.
+
 ## Reproducing this
 
 ```powershell
