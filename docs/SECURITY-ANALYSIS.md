@@ -64,6 +64,16 @@ Notes and caveats:
   an 8051-class management CPU running a closed firmware image
   ([`GHIDRA-NOTES.md`](GHIDRA-NOTES.md)), and this class of device has a poor
   disclosure record.
+- **Checked, not a known issue:** firmware-level diffing (`GHIDRA-NOTES.md`
+  Round 36) found three new input-validation error strings added somewhere in
+  `1.6.0.15` for the static-IP config form (`"Invalid combination of IP
+  Address and Subnet Mask."`, `"...gateway IP address and subnet mask."`,
+  `"Switch IP address and gateway IP address cannot be the same."`).
+  Searched NETGEAR's own `1.6.0.15` KB page, every `PSV-`/CVE advisory found
+  for this product line, and CVE aggregators for matching wording — nothing
+  found. Best-supported read: an ordinary defensive UX improvement shipped
+  without a changelog entry, not a patched vulnerability. Noted here so it
+  isn't left silently unexamined.
 
 ## 2. Management-plane weaknesses that persist at any patch level
 

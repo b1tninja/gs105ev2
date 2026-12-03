@@ -3086,6 +3086,25 @@ it. Not pursued further this round; would need the same real-hardware
 tracing or emulation-based call-graph pass `FINDINGS.md`'s dispatcher row
 already calls for.
 
+## Round 38 — the NSDP→UPnP swap is permanent through 1.6.0.25
+
+Carved `1.6.0.21`, `.24`, and `.25` into banks (`tools/fw_carve.py`, same
+layout as `.11`/`.15`) and re-ran the Round 35/36 string checks against
+every later release to confirm Round 34's finding wasn't reverted or
+re-added later. It wasn't: the literal `"NSDP"` string stays at **zero**
+occurrences in all three; `"/plus_utility.cgi"` stays at **zero**;
+`"/switch_discovery.cgi"` stays present with the exact same occurrence
+count (2) in every version; and the UPnP/SSDP string set
+(`InternetGatewayDevice:1`, `Netgear_Switch UPnP`, `rootDesc.xml`) has
+identical occurrence counts across `.15`, `.21`, `.24`, and `.25` — no
+drift at all. A keyword-filtered full-string diff of each consecutive
+pair (`.15`→`.21`, `.21`→`.24`, `.24`→`.25`) found zero new or removed
+discovery/NSDP/UPnP/SCC-related strings. **`1.6.0.15`'s removal of NSDP
+in favor of UPnP is a one-way, permanent change** for every version this
+project has through the current `1.6.0.25` — not a flag that gets
+flipped back, and not revisited again at the string level in three
+subsequent releases.
+
 ## Reproducing this
 
 ```powershell
