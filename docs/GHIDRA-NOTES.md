@@ -3417,6 +3417,50 @@ original hypothesis and Round 39's second confirmed-real indirect-jump
 mechanism — is now the only one left standing for this specific lead,
 not one option among several still untried.
 
+## Round 44 — found the literal RFC 793 TCP state table, by accident, while chasing the init-chain thunk
+
+While raw-byte-searching bank 3 for stray references to the init-chain
+thunk (Round 43), a search for the literal bytes `5400` (part of that
+address) turned up five hits — all incidental (tails of ASCII strings
+or unrelated data), **except that reading the context around them
+turned up something genuinely new**: a contiguous, 16-byte-stride
+string table at `CODE:5662` spelling out, in exact enum order, the
+complete **RFC 793 TCP connection-state names**: `NONE`, `LISTEN`,
+`SYN-SENT`, `SYN-RECEIVED`, `ESTABLISHED`, `FIN-WAIT-1`, `FIN-WAIT-2`,
+`CLOSE-WAIT`, `CLOSING`, `LAST-ACK`, `TIME-WAIT`, `CLOSED`.
+
+**This is concrete, independent proof that bank 3 implements a real TCP
+state machine somewhere** — not an inference from register patterns
+(the kind Round 26 made and Round 42 had to walk back for the `IE1`
+handler specifically), but the literal, unambiguous state names a real
+TCP stack's debug/logging code would print. Traced how each name is
+reached: `CODE:06e5` (`MOV DPTR,#0x5662; LJMP 0x1130`) is one of **12
+consecutive 6-byte entries** (`CODE:06c1`-`0721`ish) in this bank's own
+copy of the already-known ~139-entry fixed-string thunk table (Round
+15/16/26's `copy_fixed_string_fragment` mechanism) — the TCP state
+names are just 12 ordinary entries in a table this project has looked
+at exhaustively before, not a new kind of table. Confirmed by
+disassembling the table's neighboring entries directly (they point to
+unrelated strings elsewhere in the bank, e.g. `0x4af1`, `0x4b88`,
+`0x50a3`).
+
+**Searched for a static caller anyway, in case this particular run of
+entries was special — it isn't.** Raw-byte `LCALL` search for several
+entries in the TCP-state run (`06c1`, `06e5`) found nothing, the same
+negative result Rounds 11-23 already established for this table in
+general. So this doesn't crack the dispatcher — it's the same
+"computed index into a table, no static caller" problem already
+documented, just caught in the act of doing something concretely
+TCP-related rather than an unidentified page template. It does mean
+that whoever eventually finds the real indexed-call mechanism for this
+table (most likely via real-hardware tracing, per the standing
+conclusion) will also recover the actual TCP connection-state debug
+logging, which is a nice independent confirmation to have waiting.
+
+**Ghidra markup**: labeled `CODE:5662` as `tcp_state_name_table_RFC793`,
+renamed the `NONE` thunk entry (`CODE:06e5`) to `thunk_print_tcp_state_NONE`
+with a plate comment recording all of the above.
+
 ## Reproducing this
 
 ```powershell
