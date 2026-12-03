@@ -2916,6 +2916,73 @@ settings is gone along with the discovery responder, all from one deleted
 user-facing writeup of what this means for `LIBRARY.md`'s write API on
 firmware `1.6.0.15`+.
 
+## Round 35 — the full bank diff: NSDP/Plus Utility and UPnP are a clean swap, with one timeline correction to Round 32
+
+Round 34 found `scc.c` deleted via one string. Went back over the full
+per-bank diff and, this time, diffed each bank's *entire extracted string
+set* (`.11` vs `.15`, not just the handful of strings already known to
+look for) with a small one-off script
+(`re.findall(rb'[\x20-\x7e]{6,}')` per bank, set-differenced) — this is
+the thorough version of what Round 34 did by hand for one string, applied
+to all 20 banks at once. Most banks' "changed" strings are just binary
+noise (short runs of PNG/image bytes that happen to fall in the printable
+range, see e.g. bank 10/12's unreadable 6-8 char entries); the readable
+ones tell a complete, consistent story:
+
+- **Bank 18 loses the entire "Plus Utility" web config page**: the
+  literal toggle `"Web browser and Plus Utility"` vs. `"Web browser only"`
+  (`name="plusUtility"`), its warning text (`"If you choose the web
+  browser only, you will no longer be able to manage the switch using the
+  Plus Utility."`), and its `plus_utility.cgi` form target — this is the
+  actual web-UI control that let an admin disable NSDP ("Plus Utility" is
+  NETGEAR's name for the NSDP-based Windows configuration tool).
+- **Bank 19 gains its exact replacement**: a `"Switch Discovery"` page
+  posting to `switch_discovery.cgi`, with an `Enable`/`Disable` radio
+  named `"upnp"` and the string `"Failed to set UPnP."` — same shape
+  (a two-state web toggle for a discovery mechanism), new protocol.
+- **Bank 12 gains the matching help text, in NETGEAR's own words**:
+  `"UPnP Configuration Help"` explains *exactly* what the toggle affects —
+  `"If you select the Disable radio button, discovery is disabled. The
+  switch is not discoverable by the NETGEAR Discovery Tool, Insight App,
+  and Windows File Explorer network scans."` This is firmware-embedded,
+  first-party confirmation of every discovery surface UPnP replaced NSDP
+  for, not an inference.
+- **Bank 7 loses `sal_plus_utility_restore()` and gains
+  `sal_upnp_config_restore()`** — the factory-reset/config-restore hook
+  (prefixed `sal_`, alongside this bank's `sal_igmp_restore` etc., per
+  `FINDINGS.md`'s existing naming-convention note) was renamed, not just
+  added alongside the old one: further confirmation this is a clean
+  subsystem swap, not two mechanisms coexisting.
+- **Bank 5 gains the full UPnP/SSDP implementation** (`NOTIFY`/`M-SEARCH`
+  response strings, the `rootDesc.xml` device-description template) —
+  this template was already known from this project's 1.6.0.25 work
+  (Rounds 14-18, `FINDINGS.md`), but this is the first time it's been
+  pinned to an exact version boundary: it isn't in `1.6.0.11` at all, and
+  first appears with `1.6.0.15`, in lock-step with NSDP's removal.
+
+**Correction to Round 32's TFTP timeline:** Round 32 attributed
+`1.6.0.10`→`.11`'s six deleted banks (20-25) to TFTP removal, based on
+finding `"SCC_TFTP: Error - alloc/bind socket failed!"` strings inside
+them. This round's full-bank string diff finds the **same strings, plus
+the literal source path `..\..\common\src\app\scc\scc_tftp.c`**, still
+present in `1.6.0.11`'s **bank 17** — and only removed going into `.15`.
+So the TFTP module's *code* wasn't deleted in `.10`→`.11`; it was
+relocated (consistent with that pair's broad bank-9-19 asset rebuild,
+already noted in Round 32) and kept compiled in, with NETGEAR's "security
+vulnerability fixes" release notes for `.11` describing a **default
+change** (TFTP disabled by default) rather than code removal. The TFTP
+module's code itself was deleted in the same `.11`→`.15` pass that removed
+`scc.c`/NSDP — both children of the `scc` subsystem (Round 34), erased
+together in the end, just not on the same release.
+
+**Taken together, this firmware-level evidence fully corroborates (and
+sharpens, with first-party firmware-embedded wording) what
+`NSDP-PROTOCOL.md` already recorded from NETGEAR's release notes alone**:
+`1.6.0.15` is a single coordinated release that deletes the `scc`
+subsystem (NSDP TLV handling and TFTP) and its "Plus Utility" web toggle,
+and replaces discovery with a new UPnP/SSDP stack and its own
+"Switch Discovery" toggle, down to renaming the factory-reset hook.
+
 ## Reproducing this
 
 ```powershell

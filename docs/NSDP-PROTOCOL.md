@@ -161,3 +161,14 @@ discovery broadcast responder. None of this string block, or the literal
 image. So on `1.6.0.15`+, this project's `allow_write=True` NSDP path has
 nothing on the switch side left to talk to, not merely a silent discovery
 responder — confirmed by firmware analysis, not just release notes.
+
+A full per-bank string diff of the same version pair (`GHIDRA-NOTES.md`
+Round 35) shows this was one coordinated release, not just a protocol
+handler quietly dropped: the web UI's own `"Plus Utility"` toggle page
+(NETGEAR's name for the NSDP-based Windows config tool) and its
+factory-reset hook (`sal_plus_utility_restore`) are removed in the same
+build that adds the `"Switch Discovery"` UPnP toggle page and
+`sal_upnp_config_restore` — a like-for-like subsystem swap, down to the
+help text NETGEAR shipped for it (`"...discovery is disabled. The switch
+is not discoverable by the NETGEAR Discovery Tool, Insight App, and
+Windows File Explorer network scans."`).
