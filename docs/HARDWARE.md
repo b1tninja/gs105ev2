@@ -85,6 +85,17 @@ the real `IE1` hardware vector. No buffer address range, no interrupt-
 controller bit layout, and no register map accompany this sentence —
 the datasheet is still a product overview, not a programming reference.
 
+**Update, 2026-12-02 (Round 29, from Ghidra alone, not the datasheet):
+the gap this section flagged is resolved.** `GHIDRA-NOTES.md` Round 29
+found the NIC's register interface directly in the firmware's SFR
+symbol table: a 6-register FIFO port pair, `RXSTAT`/`RXDAT`/`RXCON`/
+`RXFLG`/`RXCNTL`/`RXCNTH` at `0xE2`-`0xE7` and its TX mirror at
+`0xF2`-`0xF7`. The datasheet's "12 KBytes NIC buffer" lives inside the
+NIC hardware block itself, accessed one byte at a time through
+`RXDAT`/`TXDAT` — it is never mapped into the 8051's XDATA address
+space as a flat buffer, which is why no register map ever needed to
+describe its address.
+
 ## The 8051 is on-die — there is no separate management MCU
 
 **[sourced]** The datasheet lists an "Integrated 8051 microprocessor" in the

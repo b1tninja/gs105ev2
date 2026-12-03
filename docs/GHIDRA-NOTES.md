@@ -539,7 +539,7 @@ traced** — this is a data finding, not a call-graph one.
 
 ```mermaid
 flowchart TD
-    FRAME["Ethernet frame arrives via the<br/>RTL8367N switch core's NIC datapath<br/>(datasheet S9.17, Round 27) --<br/>12 KB of 8051 XDATA is a dedicated<br/>NIC buffer; exact range SEARCHED FOR<br/>AND NOT FOUND (Round 28) -- the<br/>0x5410-0x56ff region self_mac reads<br/>from is real but NOT confirmed to be it"]
+    FRAME["Ethernet frame arrives via the<br/>RTL8367N switch core's NIC datapath<br/>(datasheet S9.17, Round 27) --<br/>CONFIRMED (Round 29): a FIFO port pair,<br/>RXSTAT/RXDAT/RXCON/RXFLG/RXCNTL/H<br/>@0xE2-E7 and TX mirror @0xF2-F7 --<br/>the 12KB lives inside NIC hardware,<br/>never mapped into 8051 XDATA"]
     FRAME -->|"hardware interrupt<br/>CONFIRMED, Round 26"| IE1["IE1 vector, CODE:0x0013<br/>-> FUN_CODE_30f7 (bank 3, common)<br/>TCP/protocol-state init +<br/>Timer-0 rearm -- decompiled"]
     IE1 -.->|"UNTRACED -- the open thread,<br/>Round 26/27"| PARSE["HTTP request parsing<br/>(location unknown)"]
     PARSE -.->|"untraced"| DISP["httpd request dispatcher<br/>(location unknown)"]
@@ -2446,6 +2446,64 @@ frame data directly (e.g. finding code that copies straight from a
 MAC/PHY-facing register or FIFO into this range). Flagging the
 distinction explicitly so a future round doesn't repeat Round 22's
 mistake of treating a plausible-sounding but unconfirmed label as fact.
+
+## Round 29 — found it: the NIC isn't a flat buffer, it's a pair of FIFO ports
+
+Round 28's search assumed the 12 KB NIC buffer would show up as code
+touching a wide, contiguous XDATA span — and found nothing, because
+that assumption was wrong. `list_globals` on the SFR address space
+turns up two complete, symmetric, already-named register sets that
+were sitting there the whole time:
+
+| Address | RX side | Address | TX side |
+| --- | --- | --- | --- |
+| `0xE2` | `RXSTAT` | `0xF2` | `TXSTAT` |
+| `0xE3` | `RXDAT` | `0xF3` | `TXDAT` |
+| `0xE4` | `RXCON` | `0xF4` | `TXCON` |
+| `0xE5` | `RXFLG` | `0xF5` | `TXFLG` |
+| `0xE6` | `RXCNTL` | `0xF6` | `TXCNTL` |
+| `0xE7` | `RXCNTH` | `0xF7` | `TXCNTH` |
+
+**This is a textbook hardware FIFO packet port, not a memory-mapped
+buffer.** `RXDAT`/`TXDAT` are single-byte data ports (read/write one
+byte, the NIC hardware auto-advances through its own internal SRAM);
+`RXCNTL`/`RXCNTH` and `TXCNTL`/`TXCNTH` give the current frame's
+length as a 16-bit count; `RXFLG`/`TXFLG` and `RXSTAT`/`TXSTAT` carry
+status/done bits; `RXCON`/`TXCON` are control registers. **The 12 KB
+the datasheet mentions lives inside the NIC hardware block itself,
+behind these six-register ports — it is never mapped into the 8051's
+directly-addressable XDATA space at all**, which is exactly why Round
+28's search for a flat 12 KB span found nothing: there isn't one to
+find. This fully resolves the open question Round 28 left, rather than
+just narrowing it.
+
+**Found real, non-decompiler-fabricated code using these ports** (direct
+SFR reads/writes, not inferred call-site parameters — the Round 25/28
+lesson applied up front this time): `FUN_CODE_0890` reads `TXCNTH` and
+passes it on; `FUN_CODE_cf56` reads and clears bits of `TXFLG`, then
+processes what looks like a 16-entry queue; `FUN_CODE_b6be` (bank 5)
+reads `RXCON`, XORs it against a caller-supplied value, and continues.
+All three end up, directly or a few calls later, back in the
+`reset_interrupts_and_serial_baud` family (Round 25) — consistent with
+that routine being a genuinely shared "end of hardware operation"
+epilogue used by timer, serial, *and* NIC handling alike, not something
+specific to any one of them.
+
+**Where the trail runs out this round**: `FUN_CODE_cf56`'s two callers
+(`CODE:be16`, `CODE:bea0`, both in bank 0) load the generic far-pointer
+convention (`MOV R3,#0x85` = bank 5 tag, `MOV R2/R1,#hi/lo`) immediately
+before tail-jumping to `cf56` — the exact idiom Round 22 was fooled by
+and Round 25 corrected. Given `cf56`'s own decompiled signature only
+uses two parameters (a pointer and a char), **this needs the same
+callee-first verification before trusting it as a real far-pointer
+call** — not done yet this round. `FUN_CODE_b6be`'s one caller
+(`CODE:3261`, bank 3/common) is the same orphaned call sequence Round
+26 found adjacent to (but not actually connected to) the `IE1` handler
+— still has no caller of its own. The NIC port registers are now a
+solid, confirmed architectural fact; tracing a complete path from
+"frame arrives" through these ports to "CGI table lookup" is not
+finished, and the next concrete step is verifying `cf56`'s real
+parameter convention the way `FUN_CODE_3141` was checked in Round 28.
 
 ## Reproducing this
 
