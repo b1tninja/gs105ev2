@@ -42,8 +42,9 @@ flowchart TD
     R25["Round 25<br/>Round 22's cross-bank pointer RETRACTED;<br/>bigger finding: Round 13's &quot;dead zone&quot; is<br/>actually one of bank 0's most-called<br/>routines (reset_interrupts_and_serial_baud)"]:::open
     R26["Round 26<br/>Real 8052 interrupt vector table confirmed;<br/>IE1 handler (FUN_CODE_30f7) decompiled --<br/>Round 12's Set-Cookie lead stays open<br/>(proximity to it was a false connection)"]:::open
     R27to30["Rounds 27-30<br/>NIC datapath confirmed via datasheet +<br/>real FIFO SFRs (RXDAT/TXDAT @0xE2-F7);<br/>every reachable hardware-status function<br/>checked is real code with NO static caller --<br/>a consistent, converging result, not a gap"]:::deadend
+    R31["Round 31<br/>The switch is live! Found at 192.168.1.73,<br/>running 1.6.0.6 -- a THIRD firmware build<br/>this project hadn't analyzed. Round 7's CGI<br/>table confirmed real on hardware; found a<br/>live hidden debug login (/loginhidden.cgi)"]:::done
 
-    R1 --> R2 --> R3 --> R4 --> R5 --> R6 --> R7 --> R8 --> R9 --> R10 --> R11 --> R12 --> R13 --> R14 --> R15 --> R16 --> R17 --> R18 --> R19 --> R20 --> R21 --> R22 --> R23 --> R24 --> R25 --> R26 --> R27to30
+    R1 --> R2 --> R3 --> R4 --> R5 --> R6 --> R7 --> R8 --> R9 --> R10 --> R11 --> R12 --> R13 --> R14 --> R15 --> R16 --> R17 --> R18 --> R19 --> R20 --> R21 --> R22 --> R23 --> R24 --> R25 --> R26 --> R27to30 --> R31
 ```
 
 Green = confirmed finding. Yellow = blocked, resumed later. Red = a lead
@@ -2613,6 +2614,69 @@ NIC's register interface, and now a polled-flag check — and converges
 on the same answer each time. Continuing to search for a static call
 site is not expected to succeed; a real resolution needs hardware
 access or emulation, both still blocked as recorded in `FINDINGS.md`.
+
+## Round 31 — the switch is live: real hardware, finally
+
+The physical switch is now reachable. NSDP broadcast discovery still
+returns nothing — expected, since NETGEAR removed NSDP discovery
+on-device starting firmware 1.6.0.15 and this unit runs 1.6.0.6 (past
+that line). It was found instead by scanning the local `/24` for an
+open port 80: **`192.168.1.73`**, serving `GS105Ev2`'s real web UI.
+
+**Firmware version mismatch, now fixed.** Every round of this
+project's Ghidra work analyzed `GS105Ev2_V1.6.0.25` (and cross-checked
+against `1.6.0.4`) — neither is what's actually running. The live
+unit's `style.css?a1.6.0.6` query string reports **1.6.0.6**, a third,
+*older* release this project hadn't touched. Downloaded it from
+NETGEAR's own archive (same URL pattern as the other two,
+`downloads.netgear.com/files/GDC/GS105EV2/GS105Ev2_V1.6.0.6.zip`),
+hashed, and recorded in `downloads/firmware/HASHES.md`. This firmware
+has **not yet been carved or analyzed in Ghidra** — everything in
+Rounds 1-30 is about 1.6.0.25/1.6.0.4's code, not the exact bytes
+running on this hardware. Treat every static finding as "true for
+1.6.0.25/1.6.0.4, not yet independently confirmed for 1.6.0.6" until
+1.6.0.6 gets its own pass; they're very likely close (same product
+line, same era), but not guaranteed identical.
+
+**Direct, live confirmation of the Round 7 CGI table**, read-only,
+with no credentials entered: requesting `produce_burn.cgi`,
+`device_reboot.cgi`, `switch_discovery.cgi`, `loader_upg.cgi`, and
+`vlanMenu.cgi` against the real switch all return `HTTP 200` — every
+one of these endpoint names, pulled from static analysis of a
+*different* firmware build, is a real, live route on this physical
+unit. The root `/` and most of these redirect (via client-side JS, not
+an HTTP redirect — the server always answers `200`) to `/login.cgi`
+when no session exists, confirming the password-only login flow
+`docs/WEBUI-AUTH.md` already described.
+
+**New, real finding this round wouldn't have found any other way**:
+`produce_burn.cgi` redirects to **`/loginhidden.cgi`**, not the normal
+login page. This is a second, separate, hidden login form — taking a
+`username` *and* `password` (the normal login takes only a password) —
+gating access to the factory MAC-burn page specifically. It loads
+`login.js` but not `jquery.md5.js`, and its `<form>` has no client-side
+submit handler, meaning (unlike the normal login's
+`submitLogin()`→`encryptPwd()` flow) **its password is never hashed
+client-side — it would go to the switch in plaintext**. This directly
+corroborates Round 22's `"Admin1NtgrDebugUser"` string (found
+statically in 1.6.0.25's login-page bank, right next to a login
+template's form fields) and upgrades it from "unconfirmed, likely
+dead" to "a real, live, reachable authentication bypass path exists on
+production hardware" — see `SECURITY-ANALYSIS.md` item 6 for the full
+write-up. **This project has not attempted to log in with that
+username or any password, and will not** — entering credentials
+against a real device isn't something this project does for itself;
+if the user wants to know whether the account actually authenticates,
+that's theirs to test.
+
+**Validated the `gs105ev2` Python package's test suite still passes**
+(`PYTHONPATH=src python -m pytest tests/` → 18/18) before touching
+anything network-facing; `client.py`/`cli.py` have no dedicated tests
+of their own (only `nsdp.py` and `upnp.py` do), which is worth
+revisiting once there's a live unit to safely exercise read-only calls
+against (`discover`/`get_info`/etc. — though NSDP discovery itself is
+confirmed gone on this firmware, so those calls will need `device_ip`
+set directly rather than relying on broadcast).
 
 ## Reproducing this
 

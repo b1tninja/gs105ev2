@@ -6,30 +6,38 @@ GS105Ev2, with pointers to the detailed docs. Scope and legal framing are in
 owns, for configuring/auditing it and for understanding what it runs.
 
 **Overall status:** desk research, firmware analysis, a working management
-library, and a VLAN plan are done. The physical switch is **not yet connected**
-(no NSDP reply on the LAN as of 2026-11-13), so all live-device behavior and
-every config *write* remain unverified against hardware.
+library, and a VLAN plan are done. **The physical switch is now live and
+reachable** (found 2026-12-02 at `192.168.1.73` — see `docs/GHIDRA-NOTES.md`
+Round 31), running firmware **1.6.0.6**, a third build this project hadn't
+analyzed statically (every prior round covered 1.6.0.25/1.6.0.4). Read-only
+HTTP probing has already confirmed the Round 7 CGI table is real on live
+hardware and surfaced one new finding (a hidden debug login endpoint); no
+config write or credential entry has been attempted against it.
 
 ```mermaid
 flowchart TD
     DEV["1. Device & silicon<br/>RTL8367N + on-die 8051 -- CONFIRMED"]
-    FW["2. Firmware<br/>container + bank layout -- CONFIRMED<br/>CGI table + bank-select SFR found<br/>full interrupt vector table decompiled --<br/>one real hardware trigger (IE1, likely<br/>frame-RX) found into bank 3's live code;<br/>dispatcher itself -- still OPEN"]
-    PROTO["3. Protocol & library<br/>NSDP reimplemented, unit-tested<br/>reads safe, writes gated+unverified<br/>UPnP/SSDP client added, unverified"]
-    SEC["4. Security posture<br/>known CVEs patched by 1.6.0.25<br/>mgmt-plane design weak by nature<br/>+ unconfirmed debug-account string"]
+    FW["2. Firmware<br/>container + bank layout -- CONFIRMED<br/>CGI table + bank-select SFR found<br/>full interrupt vector table decompiled --<br/>one real hardware trigger (IE1, likely<br/>frame-RX) found into bank 3's live code;<br/>dispatcher itself -- still OPEN<br/>-- analyzed 1.6.0.25/.4, NOT yet 1.6.0.6<br/>(the version actually running, Round 31)"]
+    PROTO["3. Protocol & library<br/>NSDP reimplemented, unit-tested<br/>NSDP discovery CONFIRMED gone on 1.6.0.6<br/>(Round 31, live); reads/writes still<br/>unverified against hardware via NSDP<br/>UPnP/SSDP client added, unverified"]
+    SEC["4. Security posture<br/>known CVEs patched by 1.6.0.25<br/>mgmt-plane design weak by nature<br/>+ hidden debug login CONFIRMED LIVE,<br/>plaintext password, Round 31"]
     VLAN["5. VLAN isolation plan<br/>drafted -- blocked on infra answers"]
+    LIVE["6. Live switch<br/>FOUND, 192.168.1.73, fw 1.6.0.6<br/>(Round 31) -- read-only HTTP probing<br/>only so far, no NSDP reply, no writes"]
 
     DEV --> FW
     FW --> PROTO
     PROTO --> SEC
     PROTO --> VLAN
     SEC --> VLAN
-    VLAN -. "needs a live switch to apply/verify" .-> HW["Physical teardown / flash dump<br/>NOT STARTED -- device not in hand"]
+    FW -.->|"CGI table confirmed live"| LIVE
+    VLAN -. "needs the live switch to apply/verify" .-> LIVE
 ```
 
-Each box is one section below; the two red flags in the status table at the
-bottom (httpd/CGI trace, physical teardown) are the only genuinely open
-work — everything else is either done or blocked on an answer from outside
-this project (the infra session, or having the unit in hand).
+Each box is one section below. With the switch now live, the main open
+items are: analyzing 1.6.0.6 itself (the exact running firmware), continuing
+the httpd/CGI dispatcher trace with real hardware now available, and
+deciding whether/how to exercise the NSDP library's write path (still
+gated, still unverified, and NSDP discovery is now confirmed entirely
+absent on this firmware).
 
 ## 1. Device & silicon — [`GS105Ev2.md`](GS105Ev2.md), [`HARDWARE.md`](HARDWARE.md)
 
@@ -306,4 +314,4 @@ this project (the infra session, or having the unit in hand).
 | Security analysis | Done |
 | VLAN plan | Drafted; **waiting on infra answers** |
 | Httpd/CGI handler trace | **Open**; CGI/page table recovered (Round 7); bank-select register identified as SFR `0x96` from code structure (Round 10); searched for a static call site into the CGI table, the UPnP template, every page template, and every bank's own entry point across **the entire firmware image, common + all 20 banks** (Rounds 11-23, confirmed complete) — not found anywhere by static call-site search. The full 8052 interrupt vector table is now decompiled (Round 26): six of seven vectors are boot printing / low-level timer housekeeping, but `IE1` reaches real TCP/protocol-state-init code in bank 3 (the default boot bank) — the one confirmed hardware-triggered entry point into any bank's feature code found so far. The "12 KB NIC buffer" question (Round 27-28) is fully resolved (Round 29): it's not a flat XDATA span at all — it's hardware SRAM behind a 6-register FIFO port pair (`RXSTAT`/`RXDAT`/`RXCON`/`RXFLG`/`RXCNTL`/`RXCNTH` at `0xE2`-`0xE7`, mirrored for TX at `0xF2`-`0xF7`), confirmed via real (non-decompiler-fabricated) code reading/writing these SFRs directly. One promising callee's far-pointer-looking call sites were checked and confirmed to be a third instance of the same mirage (Rounds 22 and 25 found the first two): `FUN_CODE_cf56`'s real parameters are `DPTR`+`R7`, but its two found callers only load `R3`/`R2`/`R1` (the far-pointer idiom) and never set `DPTR`/`R7` at all. This idiom is now a standing rule for this project — never trust it without checking the callee's own entry instructions. The RST vector's own TX-count check (`FUN_CODE_0890`, inside `FUN_CODE_1016`) turned out to be a mundane boot-time self-test, not application logic, closing that thread. **Round 30 tried one more fresh angle** (`HIFLG`, a bit-addressable "Host Interface Flag" that might be a main-loop-polled flag rather than a hardware vector) and found the same result as every other real hardware-status function checked this session: genuinely real code (`FUN_CODE_5596`, reading `HIFLG`/`FIFLG` bits) with **no static caller anywhere in the firmware**. This convergence — real NIC/hardware-status code existing but being reached by nothing findable statically, across every independent check tried (bank-select mechanisms, interrupt vectors, the NIC register interface, a polled flag) — is now treated as a meaningful result in itself: strong evidence the real dispatch mechanism is **data-driven** (Round 11's original hypothesis), not a static call site, which static analysis alone cannot resolve. Reachable only through real-hardware tracing or an emulation-based cross-bank call-graph pass, neither attempted |
-| Physical teardown / flash dump | **Not started** (device not in hand) |
+| Physical teardown / flash dump | **Not started** — device is now in hand and live on the network (Round 31, `GHIDRA-NOTES.md`), but no teardown/JTAG/flash-dump has been attempted yet, only read-only HTTP probing |

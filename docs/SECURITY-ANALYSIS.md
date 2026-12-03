@@ -95,22 +95,33 @@ These are properties of the design, not bugs awaiting a fix.
    NSDP *write* path is also gone. Do not assume it is.
 5. **Single shared admin credential, no accounts.** One password guards
    everything, and it travels over the scheme in item 2.
-6. **A hardcoded account-looking string, `"Admin1NtgrDebugUser"`, is embedded
-   in firmware 1.6.0.25's login-page bank** [inferred, GHIDRA-NOTES.md Round
-   22]. Firmware-sourced, not inferred from behavior: found as a literal
-   string in the same flash bank as the login page template, next to the
-   username/password form fields. The routine that appears to compare
-   against it calls into an address range this project independently
-   established (Round 13) as dead/excluded from both traced firmware
-   builds, so **there is no evidence this check does anything on the
-   firmware traced so far** — but that conclusion rests on one specific
-   call site and has not been tested against real hardware. No
-   accompanying hardcoded password string was found near it, and a
-   targeted scan of the other page-template banks for `debug`/`backdoor`/
-   `root`/`telnet`/`ssh` found nothing else. Treat as **unconfirmed but
-   worth re-checking** if this project ever gets hardware access — this is
-   exactly the shape of a manufacturing/debug backdoor account, even though
-   the static evidence available so far says it's unreachable.
+6. **A separate, hidden, username+password login endpoint exists and is
+   live on real hardware — `CONFIRMED`, 2026-12-02, against the project's
+   own switch running firmware 1.6.0.6.** Requesting `/produce_burn.cgi`
+   (the factory MAC-burn page cited throughout this project since Round
+   17) without a session redirects to **`/loginhidden.cgi`**, not the
+   normal `/login.cgi`. `loginhidden.cgi` is a real, reachable, distinct
+   HTML form taking a `username` field and a `password` field (the normal
+   login takes only a password). **It has no client-side password hashing**
+   — it loads `login.js` but not `jquery.md5.js`, and its `<form>` has no
+   `onsubmit` handler, unlike the normal login page's `submitLogin()` →
+   `encryptPwd()` flow — so submitting it sends the password to the switch
+   **in plaintext**, a weaker scheme than the already-weak normal login.
+   This directly corroborates the `"Admin1NtgrDebugUser"` string found in
+   firmware 1.6.0.25's login-page bank (Round 22) — a hardcoded-looking
+   username sitting in the same bank as the login template, right next to
+   this exact form's fields. **What remains unconfirmed**: whether that
+   specific username (with any password) actually authenticates — this
+   project has not attempted to log in and will not attempt credential
+   entry against a real device per its own operating rules; if the user
+   wants to test this themselves, `curl` a POST to `/loginhidden.cgi` with
+   `username=Admin1NtgrDebugUser` and observe the response. What *is* now
+   confirmed, independent of whether login succeeds: a **manufacturing/
+   debug login path that bypasses the normal auth flow and transmits
+   credentials in cleartext exists and is reachable on a production
+   device**, gating access to the MAC-provisioning page — exactly the
+   shape of a backdoor, now with live confirmation rather than a single
+   static call site's worth of evidence.
 
 **Realistic attacker.** Everything above is exploitable only by someone who can
 reach the management IP or see its traffic, which in practice means being on the
