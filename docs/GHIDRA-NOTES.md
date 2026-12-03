@@ -3045,6 +3045,47 @@ can't characterize further; getting past that would need the per-bank
 decompile-diff this project has otherwise relied on real hardware or
 emulation to avoid doing exhaustively.
 
+## Round 37 — tried to find the UPnP handler's call site; same wall as the main CGI dispatcher
+
+With Round 36's `/switch_discovery.cgi` route and UPnP error strings
+pinned to exact bank-2 offsets, tried to go one level deeper: find the
+actual code that references them, in case the newly-added UPnP handler
+(unlike the legacy CGI dispatcher) turned out to have a findable static
+caller.
+
+Imported `1.6.0.15`'s `common_bank2.bin`, disassembled the bank-2 window,
+and inspected the string region directly. **This CGI/httpd/UPnP string
+pool isn't a small table — it's one large contiguous literal block**
+(confirmed by dumping raw bytes, not just Ghidra's disassembly): the CGI
+path list (`/arrow_up.png`, `/produce_burn.cgi`, `/en.js`,
+`/loginhidden.cgi`, ...) runs directly into the `httpd:`/`upnp:` socket
+error strings and the `%s():%d web_process ...failed!` family with no
+code in between, all the way through `/rootDesc.xml` and the
+`ssdp`/`upnp` strings Round 36 found — one `.rodata`-style region, not
+several small tables. Disassembling the bytes *at* the string addresses
+themselves (as a sanity check) produces exactly the kind of nonsense
+instruction stream a misaligned decode always does on ASCII bytes,
+confirming this region really is pure data, not code wrongly marked as
+data.
+
+**Searched for `MOV DPTR,#<string address>` (opcode `0x90` + 2-byte
+immediate) referencing `/rootDesc.xml`, the ssdp-search error string, and
+the upnp-packet error string: zero matches for all three**, the same
+negative result the far-pointer/bank-select searches have gotten for the
+main CGI dispatcher since Round 11. This wasn't expected to resolve the
+standing dispatcher question — it didn't — but it's a useful data point
+on its own: **the newly-added `1.6.0.15` UPnP code follows the exact same
+no-static-reference pattern as the pre-existing CGI table**, rather than
+being wired up any more conventionally. Whatever indirection NETGEAR's
+toolchain uses for this string pool (a separate pointer table this
+project hasn't located, bank-relative addressing this session's overlay
+import doesn't reproduce correctly, or genuinely data-driven dispatch)
+applies uniformly across old and new code, not just to the long-stuck
+dispatcher case — reinforcing Round 11's conclusion rather than escaping
+it. Not pursued further this round; would need the same real-hardware
+tracing or emulation-based call-graph pass `FINDINGS.md`'s dispatcher row
+already calls for.
+
 ## Reproducing this
 
 ```powershell
