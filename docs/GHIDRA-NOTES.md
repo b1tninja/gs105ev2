@@ -3154,6 +3154,41 @@ analysis of this firmware cannot resolve, no matter which bank or
 feature is examined. Real-hardware tracing or emulation remains the
 only path past this, per `FINDINGS.md`'s dispatcher row.
 
+## Round 40 — bank 11 was the last unreviewed bank; closes out the per-bank string sweep
+
+Round 36 covered every bank except `6` (already known: 0 removed, 0
+added) and `11` (24 removed, 12 added, not yet looked at). Reviewed
+`11` to close out the sweep Rounds 34-39 ran across all 20 banks.
+
+**Bank 11's readable diff is pure relocation, not new content.** Three
+help-page text blocks — the password-requirements text, the DHCP-mode
+help text, and the switch-name help text, plus the `"Help for
+Maintenance"` and `"Help for Switch Information"` titles — disappear
+from `1.6.0.11`'s bank 11 and reappear verbatim in `1.6.0.15`'s **bank
+12** (confirmed by direct string search in `v15/bank12.bin`) — the same
+bank Round 35 already found gaining the new `"UPnP Configuration
+Help"` page. Bank 12 is consolidating this build's help-page content;
+bank 11 is just losing it, not changing it.
+
+**The remaining unreadable "noise" entries are confirmed to be PNG
+image data, not disguised text.** `bank11.bin` contains 5 occurrences
+of the PNG file signature (`89 50 4e 47 0d 0a 1a 0a`), one immediately
+preceding the `"...IDATx"` garbage string Round 36 flagged as
+unexplained — `IDAT` is PNG's compressed-image-data chunk tag, so these
+short printable-looking runs are exactly what compressed binary image
+data looks like when it happens to fall in the ASCII-printable range,
+not content a string filter is failing to characterize.
+
+**This closes out the per-bank string-diff sweep of `1.6.0.11` vs.
+`.15`**: every one of the 20 banks has now been reviewed (Rounds
+34-36, 40), and every readable change traces to one of: the `scc`
+subsystem deletion (NSDP TLV handler + TFTP), the Plus-Utility-to-UPnP
+web UI swap, the help-page bank consolidation, cache-busting version
+suffixes, or binary image/compressed data. Nothing further to find at
+this level without decompiling actual code logic, which Round 37/39
+already showed hits the same static-dispatch wall as everywhere else
+in this firmware.
+
 ## Reproducing this
 
 ```powershell
