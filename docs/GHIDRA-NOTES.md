@@ -3506,6 +3506,74 @@ most likely all pieces of the same real TCP/httpd implementation, just
 not yet connected to each other or to the table by anything static
 analysis can find.
 
+## Round 46 — a general annotation pass: naming functions by what they do, not chasing one mechanism
+
+Shifted approach on explicit feedback: this project is still early-stage
+at the function level (most of bank 2/3 is still `FUN_CODE_<addr>`), and
+chasing one specific caller to the exclusion of everything else was the
+wrong trade-off. This round is a broad sweep — disassemble, figure out
+what a function actually does, rename it, move on — rather than another
+targeted dispatcher hunt.
+
+**Resolved a long-standing open thread almost by accident**:
+`FUN_CODE_9d41`, the "Set-Cookie" function flagged in Round 12 and
+still listed as an open anomaly as of Round 26, turns out to be
+**another `NOP`-sled landing-pad alias** of `reset_interrupts_and_serial_baud`
+— the same pattern Rounds 25/42/43/45 already established for a dozen
+other addresses. Whatever earlier analysis associated this address with
+cookie handling was looking at a dead end. Renamed to
+`nopsled_alias_was_round12_setcookie_redherring` with a comment closing
+the thread.
+
+**New utility functions identified and renamed**, all in `common_bank2.bin`:
+- `read_4byte_code_table_restore_bank` (`CODE:10db`): reads a 4-byte
+  constant from `CODE` space via the `MOVC @A+DPTR` indexed idiom, then
+  `POP`s the bank-select SFR (`0x96`) — a shared helper for "read a
+  table entry while a different bank was temporarily selected, then
+  restore the caller's bank."
+- `generic_memcpy_multi_space_dispatch` (`CODE:19eb`-`1a89`): a cluster
+  of near-identical copy loops, one entry point per source/destination
+  memory-space pair (`INTMEM`↔`INTMEM`, `INTMEM`↔`XDATA`, `XDATA`↔`XDATA`,
+  `CODE`(`MOVC`)→`INTMEM`/`XDATA`) — almost certainly Keil C51's own
+  generic memcpy/memmove runtime support, not application logic. Worth
+  recognizing this *shape* (many small entries at consecutive addresses,
+  each a slight variant of the same loop) elsewhere in the firmware —
+  it's a compiler-runtime signature, not something to chase for meaning.
+- `bool_mask_from_4byte_nonzero` (`CODE:b690`) and
+  `xdata_read_r1_then_dec`/`xdata_counter_adjust_with_carry`
+  (`CODE:132b`/`1307`): small, genuinely real arithmetic/boolean-flag
+  helpers.
+- `search_4byte_record_table_for_match` (`CODE:17a5`): a real loop
+  reading 4-byte-strided `CODE` records via `MOVC` and comparing against
+  `R0`, advancing by 4 each miss — a lookup-table search, not vestigial.
+- `compare_a_vs_b_set_r7_flag` (`CODE:1c2a`), `buffer_compare_loop_tail`
+  (`CODE:1c73`), `trigger_software_reset_a`/`b` (`CODE:2211`/`222f`,
+  both plain `LJMP 0x0002` back to the reset vector) —
+  small, self-explanatory once read.
+- `retry_then_print_fixed_string` (`CODE:1016`): the `RST` vector's
+  boot-banner helper (Round 26), finally named instead of left as
+  `FUN_CODE_1016`.
+- Six more confirmed `NOP`-sled aliases of the shared epilogue
+  (`CODE:2678`, `25d1`, `25dd`, `2815`, `2c81`, `9534`, `a568`) renamed
+  `nopsled_to_reset_interrupts_alias8` through `14`, continuing Round
+  42's numbering.
+
+**One flagged, not chased**: `CODE:f8c4` sets up what looks like a real
+far-pointer call (`R3:R2:R1 = 0x86:0x63:0x16`, decoding to bank 5 under
+this project's documented tag formula) into `CODE:13f1` — but `13f1`
+isn't a function Ghidra recognizes, `create_function` fails there, and
+the raw bytes don't obviously read as a clean instruction stream.
+Commented and left open rather than forced. Likewise `CODE:22e3`
+contains a genuine `RETI` amid otherwise `NOP`/junk-looking bytes —
+flagged as mixed content worth a closer look later, not traced to
+completion this round.
+
+This kind of pass — rename what's identifiable, flag what isn't, don't
+let one open question consume the whole session — is the right default
+going forward; the dispatcher-specific threads (Rounds 11-45) stay
+exactly as documented, available to revisit, but aren't the only thing
+worth doing with this firmware.
+
 ## Reproducing this
 
 ```powershell
