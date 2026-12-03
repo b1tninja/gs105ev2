@@ -3867,6 +3867,34 @@ instances of the same three categories rather than new structural
 insight — better spent on a specific question than more undirected
 sampling.
 
+## Round 56 — resolving the Round 46 loose end: `CODE:13f1` isn't bad data, it's mid-function
+
+Went back to the one specific loose end Round 46 flagged rather than
+more undirected sampling: `CODE:f8c4`'s far-pointer call
+(`R3:R2:R1 = 0x86:0x63:0x16`) targets `CODE:13f1`, which `create_function`
+refused to create a function at. Round 46 read that refusal as "maybe
+bad data." It isn't — `get_function_by_address(0x13f1)` shows it falls
+**inside** `cross_multiply_accumulate_4term`'s body (renamed from
+`FUN_CODE_13e5`, which spans `13e5`-`13fb`). `create_function` was
+refusing because the bytes already belong to a defined function, not
+because they're garbage.
+
+`cross_multiply_accumulate_4term` itself decompiles cleanly to a real,
+self-contained 16×16-bit cross-multiply-accumulate (four
+`param_i * param_j` products summed with carry propagation) — the
+shape of a fixed-point coordinate transform or checksum-style
+computation, not vestigial.
+
+**This narrows, rather than closes, the original question**: why does
+`f8c4`'s far-pointer call land at `0x13f1` — six bytes into
+`cross_multiply_accumulate_4term`, past its first couple of
+parameter-setup instructions — rather than at its true entry,
+`0x13e5`? Two explanations remain open: either this is a deliberate
+half-primed entry point (the caller pre-loads what the skipped
+instructions would have set up, then jumps in partway), or this
+project's far-pointer tag:hi:lo decoding is slightly off for this one
+call site. Flagged honestly as unresolved rather than picking one.
+
 ## Reproducing this
 
 ```powershell
