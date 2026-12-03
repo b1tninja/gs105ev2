@@ -219,6 +219,16 @@ this project (the infra session, or having the unit in hand).
   (ending in bank 3's Round-12 Set-Cookie function) turned out, on
   checking, to have no control-flow connection to this handler at all —
   Round 12's dangling Set-Cookie lead remains open, not resolved.
+- **The two remaining vector slots mapped: unused, not vector stubs**
+  (Round 26). Checking exactly which instruction contains `TF1@0x001B`
+  and `RI/TI@0x0023` (not eyeballing a listing) found both inside the
+  middle of ordinary boot instructions (a RAM-clear loop and the stack-
+  pointer setup) — real evidence those two interrupt sources are unused,
+  not a carving artifact. The serial port being interrupt-free means the
+  UART console is polled, consistent with everything calling
+  `reset_interrupts_and_serial_baud` directly rather than waiting on a
+  flag. The 8052 vector table for this firmware is now fully mapped:
+  `RST`, `IE0`, `TF0`, `IE1`, `TF2`/`EXF2` real; `TF1`, `RI`/`TI` unused.
 - **Unified overlay-based Ghidra program built** (Round 24): COMMON + bank
   0 as real memory, banks 1-19 as 19 overlay blocks in one program, each
   byte-verified against the already-carved per-bank images. 446 bank-region

@@ -2219,6 +2219,39 @@ further ad-hoc exploration — this round deliberately stopped at one
 confirmed, well-understood handler rather than pushing into
 increasingly uncertain vector-boundary territory.
 
+## Round 26 (continued) — mapping the remaining vectors: TF1 and RI/TI are not implemented
+
+Picked the remaining two standard 8052 vector slots back up with a
+precise check rather than eyeballing the disassembly listing: asked
+Ghidra directly which code unit *contains* each vector address.
+
+**`TF1@0x001B`** falls inside the second byte of `DJNZ R0,0x0019`
+(`CODE:001a`-`0x001b`, 2 bytes) — the loop instruction of the ordinary
+RAM-clearing boot loop (`MOV R0,#0x7f; CLR A; MOV @R0,A; DJNZ
+R0,0x0019`), not a dedicated vector stub. **`RI/TI@0x0023`** falls
+inside the middle byte of `MOV 0x81,#0x7f` (`CODE:0022`-`0x0024`, 3
+bytes, setting the stack pointer) — again ordinary boot code, not a
+vector.
+
+**Both slots are real evidence of non-use, not carving gaps**: the
+8051 hardware only ever jumps to a vector address if the corresponding
+interrupt-enable bit (`ET1` for Timer 1, `ES` for serial RX/TX) is set;
+since nothing here reserves those bytes as a stub, the linker was free
+to place ordinary startup code straight through them, which it did.
+**Timer 1 and serial-port interrupts are not used anywhere in this
+firmware.** That the serial interrupt specifically is unused is a
+notable, independent data point: the UART console this project has
+been tracing since `reset_interrupts_and_serial_baud` (Round 25) is
+**polled, not interrupt-driven** — consistent with everything already
+found calling that routine directly rather than waiting on an `RI`/`TI`
+flag.
+
+Combined with Round 26's first half, the picture for the 8052 vector
+table in this firmware is now: `RST`, `IE0`, `TF0`, `IE1`, and
+`TF2`/`EXF2` are real and populated; `TF1` and `RI`/`TI` are not
+implemented. This closes the "map the remaining vectors" thread with a
+definitive answer rather than an open question.
+
 ## Reproducing this
 
 ```powershell
