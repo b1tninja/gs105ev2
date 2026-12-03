@@ -73,6 +73,18 @@ peripheral register map** for the embedded 8051 — the gap
 the bank-select register's address remains open; this second source
 doesn't close it.
 
+**Update, 2026-12-02 (same day, Round 27 re-read): one architecturally
+useful sentence, no register-level detail.** §9.17 states the 8051
+connects to the switch core via a "Network Interface Circuit (NIC)" as
+its Ethernet frame TX/RX data path, with 12 KB of the 8051's 48 KB data
+memory dedicated as the NIC buffer. This explains, rather than
+contradicts, the datasheet gap above: frame arrival is a natural
+external-interrupt source for a secondary MCU riding on the switch
+core's bus, which is exactly what `GHIDRA-NOTES.md` Round 26 found at
+the real `IE1` hardware vector. No buffer address range, no interrupt-
+controller bit layout, and no register map accompany this sentence —
+the datasheet is still a product overview, not a programming reference.
+
 ## The 8051 is on-die — there is no separate management MCU
 
 **[sourced]** The datasheet lists an "Integrated 8051 microprocessor" in the

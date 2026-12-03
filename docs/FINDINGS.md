@@ -13,7 +13,7 @@ every config *write* remain unverified against hardware.
 ```mermaid
 flowchart TD
     DEV["1. Device & silicon<br/>RTL8367N + on-die 8051 -- CONFIRMED"]
-    FW["2. Firmware<br/>container + bank layout -- CONFIRMED<br/>CGI table + bank-select SFR found<br/>dispatcher itself -- OPEN"]
+    FW["2. Firmware<br/>container + bank layout -- CONFIRMED<br/>CGI table + bank-select SFR found<br/>full interrupt vector table decompiled --<br/>one real hardware trigger (IE1, likely<br/>frame-RX) found into bank 3's live code;<br/>dispatcher itself -- still OPEN"]
     PROTO["3. Protocol & library<br/>NSDP reimplemented, unit-tested<br/>reads safe, writes gated+unverified<br/>UPnP/SSDP client added, unverified"]
     SEC["4. Security posture<br/>known CVEs patched by 1.6.0.25<br/>mgmt-plane design weak by nature<br/>+ unconfirmed debug-account string"]
     VLAN["5. VLAN isolation plan<br/>drafted -- blocked on infra answers"]
@@ -305,5 +305,5 @@ this project (the infra session, or having the unit in hand).
 | `gs105ev2` library (writes) | Implemented, **gated + hardware-unverified** |
 | Security analysis | Done |
 | VLAN plan | Drafted; **waiting on infra answers** |
-| Httpd/CGI handler trace | **Open**; CGI/page table recovered (Round 7); bank-select register identified as SFR `0x96` from code structure (Round 10); searched for a static call site into the CGI table, the UPnP template, every page template, and every bank's own entry point across **the entire firmware image, common + all 20 banks** (Rounds 11-23, confirmed complete) — not found anywhere; reachable only through a data-driven generic-pointer tag read, real-hardware tracing, or an emulation-based cross-bank call-graph pass this project hasn't attempted |
+| Httpd/CGI handler trace | **Open**; CGI/page table recovered (Round 7); bank-select register identified as SFR `0x96` from code structure (Round 10); searched for a static call site into the CGI table, the UPnP template, every page template, and every bank's own entry point across **the entire firmware image, common + all 20 banks** (Rounds 11-23, confirmed complete) — not found anywhere by static call-site search. The full 8052 interrupt vector table is now decompiled (Round 26): six of seven vectors are boot printing / low-level timer housekeeping, but `IE1` reaches real TCP/protocol-state-init code in bank 3 (the default boot bank) — the one confirmed hardware-triggered entry point into any bank's feature code found so far, and the most promising unexplored thread (what it calls into isn't traced yet). The datasheet's one new detail (Round 27): a dedicated 12 KB NIC frame buffer exists in XDATA, exact address range not yet located — a targeted search for code touching that region is the next concrete step, deferred to a future round |
 | Physical teardown / flash dump | **Not started** (device not in hand) |

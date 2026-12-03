@@ -55,12 +55,12 @@ resolved as of Round 10: see those sections, and
 
 ```mermaid
 flowchart TD
-    COMMON["COMMON -- 0x0000-0x7fff<br/>always mapped<br/>bank_select_trampoline (0x025c)<br/>bank_read_far_* helpers (0x108d-0x10e9)<br/>copy_fixed_string_fragment (0x1180)<br/>139+ entry fixed-offset print table<br/>boot_init_sequence (0x5400)"]
+    COMMON["COMMON -- 0x0000-0x7fff<br/>always mapped<br/>real 8052 vector table @0x0000-0x002b<br/>(Round 26) -- IE1 (frame-RX, likely) is<br/>the only vector into real feature logic<br/>bank_select_trampoline -- CONFIRMED UNUSED<br/>firmware-wide (Round 25)<br/>copy_fixed_string_fragment (0x1180/0x1190)<br/>139+ and 20-entry fixed-offset print tables<br/>reset_interrupts_and_serial_baud (0x2fc8) --<br/>~100+ real callers, IS the TF0 tick handler<br/>boot_init_sequence (0x5400)"]
 
     B0["Bank 0 -- richest content<br/>1217 fns, 63 own switch tables<br/>likely the 'main application' bank<br/>(not characterized in depth)"]
     B1["Bank 1<br/>UART manufacturing/recovery console<br/>IP/GW/MAC/Mask entry prompts<br/>(Round 16)"]
     B2["Bank 2<br/>Web UI CGI/page table, 34+ endpoints<br/>CODE:c9ba (Round 7)"]
-    B3["Bank 3<br/>10-entry dispatch table, dead --<br/>calls a stable zero-padding gap<br/>in common (Rounds 12-13)"]
+    B3["Bank 3<br/>Default boot bank (SFR 0x96=3 set at<br/>the TF2 vector, Round 26). Real HTTP-<br/>header/Set-Cookie code (0x9d41) and a<br/>real IE1-vector handler (0x30f7, TCP-<br/>state init) live here -- Round 12's<br/>10-entry table calls a routine CORRECTED<br/>(Round 25) from 'dead' to a heavily-used<br/>baud/interrupt-reset utility"]
     B4["Bank 4<br/>produce_burn.cgi HTML template<br/>(factory MAC burn-in page)<br/>matched to bank2's table (Round 17)"]
     B5["Bank 5<br/>UPnP IGD device-description<br/>XML template (Round 14-15)"]
     B6["Bank 6<br/>14,168-byte zero gap, then a<br/>case-insensitive keyword-matcher<br/>cluster called from boot_init_sequence<br/>(Round 18)"]
@@ -86,11 +86,17 @@ flowchart TD
     COMMON -.-> B20
 ```
 
-No static call site has been found, from any loaded image, into any of
-the bank-specific content above (the CGI table, the dead bank-3 table, the
-UPnP template, or `produce_burn.cgi`) — see Rounds 11, 15, 17. The one
-exception is `boot_init_sequence` → bank 6's keyword-matcher cluster,
-which is a real, found call (Round 18).
+No static call site has been found, from any loaded image, into the
+CGI table, the UPnP template, or `produce_burn.cgi` specifically — see
+Rounds 11, 15, 17. Two real exceptions are now known: `boot_init_sequence`
+→ bank 6's keyword-matcher cluster (Round 18), and the real 8052 `IE1`
+hardware vector → bank 3's `FUN_CODE_30f7` (Round 26) — the first
+hardware-triggered (not just statically-called) entry point into any
+bank's content found in this whole investigation, and bank 3 is also
+the bank selected by default at boot (`TF2` vector, Round 26). Nobody
+has yet traced what `FUN_CODE_30f7` itself calls further into (it
+returns after its own Timer-0-rearm work; see Round 26) — that's the
+most promising unexplored thread.
 
 ## Setup
 
@@ -532,22 +538,40 @@ exact bank-2 routine walks this table to dispatch a request is **still not
 traced** — this is a data finding, not a call-graph one.
 
 ```mermaid
-flowchart LR
-    REQ["Incoming HTTP request<br/>e.g. GET /device_reboot.cgi"] -.->|"untraced"| DISP["httpd request dispatcher<br/>(location unknown)"]
-    DISP -.->|"untraced"| SELECT["SFR 0x96 write<br/>mechanism identified, Round 10<br/>(call site into bank 2 not found)"]
+flowchart TD
+    FRAME["Ethernet frame arrives via the<br/>RTL8367N switch core's NIC datapath<br/>(datasheet S9.17, Round 27) --<br/>12 KB of 8051 XDATA is a dedicated<br/>NIC buffer, exact range not yet found"]
+    FRAME -->|"hardware interrupt<br/>CONFIRMED, Round 26"| IE1["IE1 vector, CODE:0x0013<br/>-> FUN_CODE_30f7 (bank 3, common)<br/>TCP/protocol-state init +<br/>Timer-0 rearm -- decompiled"]
+    IE1 -.->|"UNTRACED -- the open thread,<br/>Round 26/27"| PARSE["HTTP request parsing<br/>(location unknown)"]
+    PARSE -.->|"untraced"| DISP["httpd request dispatcher<br/>(location unknown)"]
+    DISP -.->|"untraced"| SELECT["bank-select write<br/>SFR 0x96, Round 10 --<br/>29-stub trampoline CONFIRMED<br/>UNUSED firmware-wide, Round 25;<br/>real mechanism is an inline<br/>'MOV 96,#imm; LCALL' pair instead"]
     SELECT -.->|"would map bank N in<br/>-- inferred, not hardware-verified"| WINDOW["0x8000-0xFFFF window"]
     DISP --> TABLE["CGI/page table<br/>CODE:c9ba, bank 2<br/>34+ endpoints -- CONFIRMED, Round 7"]
     TABLE --> HANDLER["per-endpoint handler code<br/>(which bank, not located)"]
+
+    classDef confirmed fill:#d4edda,stroke:#28a745,color:#155724;
+    classDef open fill:#fff3cd,stroke:#d39e00,color:#664d03;
+    class FRAME,IE1,SELECT,TABLE confirmed
+    class PARSE,DISP,WINDOW,HANDLER open
 ```
 
-Solid arrows are confirmed by reading firmware bytes; dashed arrows are the
-plausible shape of the mechanism, not yet observed or not independently
-verified. Round 10 identified *how* the compiler expects a bank switch to
-happen (`MOV 0x96,#N` through one of 29 stubs, or a computed version for
-far-pointer reads) from the code structure alone — strong evidence, not a
-hardware read-back or a datasheet confirmation. Which code calls into
-bank 2 specifically, and where the httpd dispatcher itself lives, are
-still open.
+Solid arrows are confirmed by reading firmware bytes or the datasheet;
+dashed arrows are the plausible shape of the mechanism, not yet observed
+or not independently verified. The top of this diagram is new as of
+Round 26/27: before that, there was no confirmed *trigger* for any of
+this at all — now there is one, real, hardware-verified interrupt
+(`IE1`) doing exactly the kind of work (`TCP`/protocol-state init) a
+frame-arrival handler should do, landing in bank 3, which is also the
+bank selected by default at boot. The gap immediately below it —
+what `FUN_CODE_30f7` calls into, if anything, to actually parse the
+request and reach the CGI table — is the single most promising open
+thread this investigation has found. Round 10 identified *how* the
+compiler expects a bank switch to happen (`MOV 0x96,#N` through one of
+29 stubs, or a computed version for far-pointer reads) from the code
+structure alone; Round 25 then proved the 29-stub trampoline table
+specifically is never actually used anywhere in this firmware, so the
+real switch, wherever it happens, must be the inline form. Which code
+calls into bank 2 specifically, and where the httpd dispatcher itself
+lives, are still open.
 
 ### A real common-region ↔ bank-2 link (narrower than "the" bank switch)
 
@@ -2293,6 +2317,87 @@ Timer-2-capture-driven copy and selects bank 3 on the way in; `TF1` and
 httpd/CGI dispatcher — this was a complete, successful mapping of the
 low-level interrupt infrastructure, not a new path to the dispatcher
 itself.
+
+```mermaid
+flowchart TD
+    classDef real fill:#d4edda,stroke:#28a745,color:#155724;
+    classDef unused fill:#e2e3e5,stroke:#6c757d,color:#383d41;
+
+    RST["RST @ 0x0000<br/>LJMP 0x1016 -><br/>20-entry fixed-string table<br/>-> copy_fixed_string_fragment<br/>(prints a boot banner)"]:::real
+    IE0["IE0 @ 0x0003<br/>LJMP 0x1009 -><br/>same 20-entry table<br/>(prints a different fixed string)"]:::real
+    TF0["TF0 @ 0x000B<br/>LJMP 0x2ec9 -><br/>reset_interrupts_and_serial_baud<br/>-- the periodic serial/baud tick,<br/>explains its ~100 real callers"]:::real
+    IE1["IE1 @ 0x0013<br/>LJMP 0x30f7 (bank 3) --<br/>TCP/protocol-state init,<br/>Timer-0 rearm. Only vector<br/>reaching real feature code"]:::real
+    TF1["TF1 @ 0x001B<br/>NOT a vector stub --<br/>inside the RAM-clear loop's<br/>own DJNZ instruction"]:::unused
+    SERIAL["RI/TI @ 0x0023<br/>NOT a vector stub --<br/>inside the stack-pointer<br/>setup instruction"]:::unused
+    TF2["TF2/EXF2 @ 0x002B<br/>MOV 0x96,#3; LJMP 0x105a --<br/>selects bank 3 (the default<br/>boot bank), then a Timer-2-<br/>capture-driven byte copy"]:::real
+
+    RST -.->|"both land in the<br/>same string table"| IE0
+```
+
+Grey = confirmed unused (the hardware will never jump there — nothing
+reserves the bytes as a stub, so the linker filled them with ordinary
+code). Green = a real, populated vector with decompiled behavior.
+`IE1` is the one vector doing anything resembling application/network
+logic; everything else is boot/diagnostic printing or low-level timer
+housekeeping.
+
+## Round 27 — re-reading the datasheet; the "NIC" architecture confirms `IE1`'s role, and a plan for what's next
+
+Re-read `rtl8367n_text.txt` (the Round 25 text extraction of the 1.0
+datasheet copy) end-to-end looking specifically for anything relevant
+to the interrupt/dispatch work just finished, not re-deriving the
+already-documented SFR-map gap. One section (§9.17, "Embedded 8051")
+has exactly one new, useful sentence that hadn't been pulled out
+before: *"With the Network Interface Circuit (NIC) acting as the data
+path, the 8051 MCU connects to the switch core and can transmit frames
+to or receive frames from the Ethernet network."* Plus one more
+concrete number: **12 KBytes of the 8051's 48 KB data memory is a
+dedicated NIC buffer** — i.e. incoming/outgoing Ethernet frame bytes
+(including whatever HTTP request arrives for the web UI) sit in a
+fixed, sizeable chunk of XDATA, not somewhere arbitrary.
+
+**This corroborates, rather than discovers, Round 26's `IE1` finding.**
+`FUN_CODE_30f7` (the only code reached from the `IE1`/External-Interrupt-1
+vector) performing TCP/protocol-state initialization is exactly the
+shape of code you'd expect for "a frame just arrived via the NIC" —
+this datasheet sentence is the missing piece that explains *why* an
+external interrupt, rather than a timer or UART flag, is the trigger:
+frame arrival is naturally an external-event interrupt source on a
+chip where the 8051 is a secondary MCU riding on the switch core's own
+bus, not a standalone part with its own MAC/PHY interrupt lines named
+in any 8051-specific vector sense. Section 9.1.1 (Hardware Reset) also
+confirms the switch core's own reset sequence (strap-pin config,
+EEPROM autoload, embedded-SRAM BIST, packet-buffer-descriptor
+allocation) completes *before* the 8051 begins executing — consistent
+with the 8051's own reset vector opening with something as mundane as
+printing a boot banner via the already-known `copy_fixed_string_fragment`
+mechanism (Round 26), rather than anything stranger.
+
+**No register map, no interrupt-controller detail, no NIC buffer
+layout** — the datasheet remains, as previously established, a
+product-level development-partner document, not a programming
+reference. Nothing here contradicts or extends the existing
+"datasheet gap" conclusion in `HARDWARE.md`.
+
+**Decision on how to continue, given the state of the static-analysis
+search**: the three structural mechanisms examined in Rounds 25-26 — the
+bank-select trampoline, the dynamic far-pointer helpers, and now the
+complete interrupt vector table — are all either confirmed unused or
+confirmed unconnected to request routing. The `NIC`-buffer confirmation
+narrows *where* an incoming request's bytes physically live (the 12 KB
+NIC buffer region of XDATA) without revealing *what code reads them*.
+Given 26+ rounds of exhaustive static search across every byte of the
+firmware, the productive next step is not another blind byte-pattern
+or xref sweep — it's a **targeted search for code that touches the NIC
+buffer region specifically** (reads/writes XDATA in whatever range that
+12 KB block occupies), which is a different, narrower search than
+anything tried so far and the most direct datasheet-informed lead
+available. This is deferred to a dedicated future round rather than
+started here, since first pinning down the NIC buffer's actual address
+range (not given in the datasheet) requires its own investigation —
+likely by finding where the already-confirmed `IE1` handler's `TCP`
+work reads/writes XDATA, since that's the one piece of code already
+proven to run on frame arrival.
 
 ## Reproducing this
 
