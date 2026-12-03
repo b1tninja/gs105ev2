@@ -169,23 +169,30 @@ this project (the infra session, or having the unit in hand).
   byte of `GS105Ev2_V1.6.0.25.bin`'s payload has now been imported into
   Ghidra and at least triaged. The dispatcher was searched for across all
   of it and not found; see the "Open" row below.
-- **"Real cross-bank reference" claim retracted** (Round 22 found it,
-  Round 25 retracted it). Round 22 read bank 0 code (`CODE:8e5d`)
-  constructing what looked like a generic pointer into bank 4's
-  `produce_burn.cgi` template and concluded the pointer was real even
-  though the call was dead. Round 25 found the call's target
-  (`FUN_CODE_26bb`) has ~100 real callers and decompiles to the same
-  shared baud-rate-reset routine as several other "dead zone" addresses
-  — but that routine **ignores the registers passed to it entirely**,
-  overwriting them internally before use. The `MOV R3,#tag; MOV R2,#hi;
-  MOV R1,#lo; LCALL` idiom Round 22 treated as proof of a far-pointer
-  construction turns out to be used for two unrelated things in this
-  firmware: real tag/offset pointers (when the target is `0x1180`, the
-  confirmed copy helper) and ordinary call arguments to this baud-rate
-  utility (when the target is `0x26bb`/`0x254a`/`0x266c`/their aliases).
-  `FUN_CODE_8e5d` itself remains unreached either way, so nothing here
-  changes the dispatcher search, but the specific "a real pointer into a
-  dead call" claim no longer holds. See `GHIDRA-NOTES.md` Round 25.
+- **Round 13's "dead/NOP zone" was never dead — it's one of bank 0's
+  most-called routines** (Round 25, superseding Round 22). Round 22 read
+  bank 0 code (`CODE:8e5d`) constructing what looked like a generic
+  pointer into bank 4's `produce_burn.cgi` template and concluded the
+  pointer was real even though the call was dead. Chasing that further,
+  Round 25 found the call's target (`FUN_CODE_26bb`) has ~100 real
+  callers, and a sibling address (`0x2684`) has over 90 — both resolving
+  to the exact same function, renamed `reset_interrupts_and_serial_baud`
+  (`CODE:2fc8`), reached through a field of stale NOP-sled landing pads
+  (`0x254a`, `0x266c`, `0x2684`, `0x26bb`, `0x26c4`, `0x29a0`, `0x23ba`,
+  `0x2cd1`, …) that fall through hundreds of bytes of NOP into it. This
+  routine is real, called constantly throughout ordinary code (form-field
+  validation, CGI parameter parsing, bitmap/VLAN pages), and **ignores
+  every register passed to it**, overwriting them internally before use.
+  So the `MOV R3,#tag; MOV R2,#hi; MOV R1,#lo; LCALL` idiom Round 22
+  treated as proof of a far-pointer construction is used for two
+  unrelated things in this firmware: real tag/offset pointers (target
+  `0x1180`, the confirmed copy helper) and ordinary call arguments to
+  this baud-rate utility (target one of the NOP-sled aliases).
+  `FUN_CODE_8e5d` itself remains unreached, so the dispatcher search is
+  unaffected, but "all zero bytes" turned out to mean "NOP-padded, not
+  unreachable" rather than "dead" — a lesson that applies to any future
+  byte-level dead-code call in this project. See `GHIDRA-NOTES.md`
+  Round 25.
 - **Unified overlay-based Ghidra program built** (Round 24): COMMON + bank
   0 as real memory, banks 1-19 as 19 overlay blocks in one program, each
   byte-verified against the already-carved per-bank images. 446 bank-region

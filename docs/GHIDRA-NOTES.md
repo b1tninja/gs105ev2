@@ -39,7 +39,7 @@ flowchart TD
     R22["Round 22<br/>Banks 10-19 carved in one pass:<br/>all 11 gzip'd assets + 24 PNGs found<br/>and named, every settings page's HTML<br/>template found, a hardcoded debug-account<br/>string found (likely dead), no dispatcher"]:::open
     R23["Round 23<br/>Confirmed by arithmetic: bank 19 was<br/>the last one -- the 682,856-byte payload<br/>has 0 bytes left for bank 20. Every byte<br/>of this firmware image is now carved"]:::done
     R24["Round 24<br/>Unified Ghidra overlay program built:<br/>COMMON+bank0 real, banks 1-19 as<br/>overlay blocks, 446 functions seeded<br/>from the verified per-bank analyses"]:::open
-    R25["Round 25<br/>Round 22's cross-bank pointer finding<br/>RETRACTED: the call target ignores its<br/>registers -- it's a reused baud-rate-reset<br/>NOP sled, not a copy helper"]:::open
+    R25["Round 25<br/>Round 22's cross-bank pointer RETRACTED;<br/>bigger finding: Round 13's &quot;dead zone&quot; is<br/>actually one of bank 0's most-called<br/>routines (reset_interrupts_and_serial_baud)"]:::open
 
     R1 --> R2 --> R3 --> R4 --> R5 --> R6 --> R7 --> R8 --> R9 --> R10 --> R11 --> R12 --> R13 --> R14 --> R15 --> R16 --> R17 --> R18 --> R19 --> R20 --> R21 --> R22 --> R23 --> R24 --> R25
 ```
@@ -2031,6 +2031,54 @@ function has no registered boundary yet — `get_function_by_address`
 returns nothing for `0x7857`) is the natural next step if this thread is
 picked up again, but it's a self-mac/web-form-data-path question, not a
 dispatcher one.
+
+## Round 25 (continued) — the "dead zone" is one of the most-called routines in bank 0
+
+Kept tracing and this got much bigger than a retraction. `get_xrefs_to`
+on `0x2684` — one more of the addresses inside Round 13's "dead/NOP
+zone" — returned **over 90 real callers** spanning nearly every
+subsystem touched so far (form-field validation loops, the VLAN/rate-
+limit pages, bitmap handling, CGI parameter parsing). Confirmed live,
+real-world usage by disassembling actual executing code at `CODE:7700`-
+`CODE:7857`: a form-field-comparison loop (`MOVX A,@DPTR; XRL A,R7; JZ
+...; LJMP 0x87df` on mismatch — reading submitted bytes at fixed XDATA
+offsets `0x54f7`-`0x5500` and branching to an error handler on the first
+mismatch) calls `LCALL 0x2684` three times as perfectly ordinary
+plumbing in the middle of real, functioning code, and later falls
+through into `CODE:7854`'s `MOV R3,#0x85; MOV R2,#0x4c; MOV R1,#0x90;
+LCALL 0xf8c4` / `LJMP 0x8dac` — the exact same "pointer-looking" idiom
+Round 22 was fooled by, this time calling into `FUN_CODE_8dac`, which
+does genuine `EXTMEM` pointer-copy work.
+
+**Conclusion: Round 13's "dead/NOP zone" (`0x2351`-`0x2ffd`) is not dead
+code. It is one of the most heavily shared, most-called low-level
+routines in the entire bank-0 image.** The function physically anchored
+at `CODE:2fc8` (renamed `reset_interrupts_and_serial_baud`) is reached
+through a field of stale, reused NOP-sled landing pads — `0x254a`,
+`0x266c`, `0x2684`, `0x26bb`, `0x26c4`, `0x29a0`, `0x23ba`, `0x2cd1`, and
+likely others not yet individually checked — each with its own real
+caller population (dozens to ~100), including calls from inside bank
+overlays straight into this COMMON address. Plate comments were added
+at `0x2fc8`, `0x26bb`, `0x254a`, `0x2684`, and `0x266c` recording this,
+and the program was saved.
+
+**The methodological lesson generalizes beyond this one function: never
+trust the "all zero bytes" signal alone to mean unreachable/unused.**
+Round 13 made that call reasonably at the time (no caller-check tooling
+was in good shape yet); every round since that cited these addresses
+without checking `get_xrefs_to` first repeated the mistake in a new
+form. From here on, "looks like NOPs" or "looks dead" is a hypothesis to
+check against `get_xrefs_to`, not a conclusion.
+
+**Still open, and now a separate thread from the dispatcher search**:
+the self_mac-field-validation code at `CODE:7700`-`CODE:7857` and its
+tail call into `FUN_CODE_8dac`'s real `EXTMEM` copy has no registered
+function boundary and no located caller of its own yet (`get_xrefs_to`
+across `0x7600`-`0x7705` found nothing — it's reached by straight
+fall-through from whatever precedes it, and that function's own
+boundary, somewhere before `CODE:70ff`, hasn't been fixed up either).
+Worth a future round if the self_mac/web-form path becomes relevant
+again; it is not expected to lead to the CGI dispatcher.
 
 ## Reproducing this
 
