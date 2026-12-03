@@ -3692,6 +3692,41 @@ item before trusting any decompile with a "too many branches" or
 "removing unreachable block" warning near a known string/data table:
 read the raw bytes first.
 
+## Round 50 — the "fixed string table" has a second, previously-unrecognized purpose: binary blob copies, not just strings
+
+Found the real caller of the UPnP XML template while following up Round
+49: `MOV DPTR,#0x8100; LJMP 0x1178` at `CODE:0ea7`. Tracing it further
+shows `0ea7` is this bank's own copy of the already-known ~139-entry
+fixed-string table (Round 15/16/26) — not a new mechanism, and (as
+expected from 12+ rounds of the same result) it has no static caller
+of its own.
+
+**But reading the other entries' *sources* turned up a real
+distinction this project hadn't drawn before.** The table has four
+groups of entries, landing at four different addresses in the shared
+copy-loop cluster (`CODE:10ef`-`117e`, the same compiler-runtime copy
+primitives as Round 46's `generic_memcpy_multi_space_dispatch`, just a
+second instance of that cluster at a different COMMON address — COMMON
+is still byte-for-byte identical across banks, verified again by
+diffing `common_bank5.bin`'s copy against `common_bank2.bin`'s): entries
+landing at `0x1178` have sources that are genuine NUL-terminated
+strings (checked `0x8100`, `0x8697` directly — both plain text); entries
+landing at `0x1184`/`0x1190`/`0x119c` have sources that are **not**
+text at all — checked `0x9370` and `0x9b6e` directly and found real
+8051 instruction bytes, not a string. **This table isn't purely a
+"print this fixed string" mechanism — roughly three-quarters of its
+entries (by landing point) copy a fixed-length binary blob from `CODE`
+to `XDATA` instead**, presumably default-configuration templates or
+similar data loaded at startup, not anything printed to a user.
+
+This refines, rather than contradicts, Rounds 15/16/26: the table and
+its copy mechanism are exactly as already documented; what's new is
+recognizing that most of its entries were never string tables to begin
+with, which matters for anyone reading a `MOV DPTR,#<addr>; LJMP
+0x1178/1184/1190/119c` pattern elsewhere in this firmware and assuming
+it always means "prints a fixed string" — check which landing address
+before assuming either way.
+
 ## Reproducing this
 
 ```powershell
