@@ -3762,6 +3762,31 @@ real-looking argument/return-value usage in the table-search tail is
 itself another instance of the decompiler-fabricated-signature mirage,
 riding on top of otherwise-real array logic — noted, not settled.
 
+## Round 52 — checking the remaining banks: mostly already settled, one bogus function fixed
+
+Checked the banks not yet touched by this annotation pass. `bank17`
+(1 function) and `bank10` (0 functions, high-entropy content at every
+offset sampled) turned out already fully explained by earlier rounds —
+`check_hardcoded_debug_account_DEAD_CODE` has a detailed Round-22 plate
+comment already in place, and bank 10's entropy matches the
+already-documented gzip/PNG asset content. No new ground there, but
+worth noting: `bank10`'s `CODE:8000` had been auto-analyzed into a
+bogus 1862-byte `FUN_CODE_8000` (clearly not real 8051 code — no
+recognizable instruction structure, consistent with it being inside a
+compressed stream) which was deleted rather than left to confuse a
+future pass.
+
+`bank6` and `bank7` are large (912/1170 functions) and, on sampling,
+mostly either already-documented clusters (`boot_init_sequence` at
+`CODE:5400` — this bank's own copy of Round 43's init chain — and
+`keyword_matcher_cluster_entry` at `CODE:effe`, already thoroughly
+written up in an earlier round as a case-insensitive keyword matcher)
+or more instances of the same thin-wrapper-into-known-dead-alias shape
+(`FUN_CODE_a222`, `a77e` — one line of real setup, then a tail-call
+into `2396`/`266c`/`2684`). Nothing new enough to write up at length
+this round; recorded here so a future pass knows this ground has been
+walked rather than re-sampling blind.
+
 ## Reproducing this
 
 ```powershell
