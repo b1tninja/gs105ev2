@@ -4516,6 +4516,29 @@ mapping differs from the boot call's) — flagged, not guessed at.
 **Net effect**: confirms Round 66's dispatcher generalizes beyond a
 single use, without over-claiming the second table's exact contents.
 
+**Refined the same round, after the user asked to confirm renames/docs
+are being kept current**: the containing function (`CODE:0x0deb`,
+renamed `timer0_isr_reload_or_dispatch_console`) is the loader's real
+Timer 0 interrupt vector handler — saves/restores all 8 working
+registers like a genuine ISR, and reloads `TH0`/`TL0` from `BANK2_R1`/
+`R2` on every tick, the same reload idiom the application firmware's
+own `reset_interrupts_and_serial_baud` uses. On each tick it either
+does routine reload/tick-counting (bit `INTMEM 0x00` set) or — the
+branch that matters here — sets three *fixed global* bytes
+(`INTMEM 0x7d=0, 0x7e=0x10, 0x7f=0xb`) and calls `table_dispatch_
+call_matching_record()` **with no register-passed arguments at all**.
+This corrects this round's first-pass framing: the dispatcher reads
+its table pointer from these three fixed globals, not from `R3:R2:R1`
+directly — the registers were only ever a step toward writing the
+globals. The literal table address still isn't confirmed: reading
+`CODE:0x100b` (treating memory-tag `0` as "plain `CODE`") returns all
+zeros, and checking it in `EXTMEM` instead hit a tool-level case-
+sensitivity bug in this session's Ghidra bridge that refuses any
+address-space prefix other than `CODE` (confirmed: the error message
+itself prints the available spaces in uppercase while rejecting the
+same text lowercased) — a tooling limitation, not a firmware finding,
+so left open rather than forced.
+
 ## Reproducing this
 
 ```powershell
