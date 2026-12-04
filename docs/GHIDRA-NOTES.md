@@ -4484,6 +4484,38 @@ end" to a positive, named lead (additive/page-sum family, right order
 of magnitude, confirmed not coincidental) — worth a dedicated pass to
 reimplement the exact algorithm, not attempted this round.
 
+## Round 69 — a second real call site into the data-driven dispatcher, and one dead end on the checksum pass's own caller
+
+Two threads this round. First, tried once more to find `bank_crosses_
+checksum_pass`'s own caller, from a new angle: searched for its
+address (`CODE:0x0018`) as a raw 2-byte function-pointer *value*
+anywhere in the file, in both byte orders, matching the exact record
+shape `table_dispatch_call_matching_record` uses. Found exactly one
+coincidental byte match, and it turned out to belong to an unrelated
+numeric sequence (addresses spaced `0x2000` apart, unrelated purpose)
+rather than a dispatch record. Combined with Round 65's exhaustive
+native-call search, two independent methods have now failed to find
+this function's caller — a genuine, documented dead end, not pursued
+further.
+
+Second, and more productive: found a **second real call site** into
+`table_dispatch_call_matching_record`, at `CODE:0x0e0a` (labeled
+`console_command_table_dispatch_call_site` this round), inside the
+console-command-handling region near the `"SPI FLASH VIEWER"` menu
+text (`CODE:0x61f7`). It sets up a far-pointer-shaped argument
+(`R3=0, R2=0x10, R1=0x0b`, copied to `INTMEM 0x7d`-`0x7f` just before
+the call) exactly like the boot-handoff call site does, strongly
+suggesting the same generic dispatcher is how the loader's console
+commands (`b`/`e`/`ev`/`r`/`c`/`cb`/`h`/`l`/`v`/`m`/`q`) get matched to
+their handlers too — not just the one-time boot handoff. The exact
+table this call reads wasn't pinned down (reading `CODE:0x100b`, the
+naive concatenation of `R2:R1`, returns all zeros, so either the
+pointer's memory-space byte isn't `CODE` or the register-to-pointer
+mapping differs from the boot call's) — flagged, not guessed at.
+
+**Net effect**: confirms Round 66's dispatcher generalizes beyond a
+single use, without over-claiming the second table's exact contents.
+
 ## Reproducing this
 
 ```powershell
