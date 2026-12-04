@@ -4320,6 +4320,52 @@ which disassemble to a short real function ending in `RET` rather
 than the expected `LJMP main` at `CODE:0000`) has been resolved yet
 either.
 
+## Round 65 — the loader's real entry point, and a custom bytecode interpreter (checksum pass's caller still open)
+
+Picked up Round 64's open follow-ups: where does `bank_crosses_
+checksum_pass` get called from, and what's actually going on with the
+loader's confusing opening bytes.
+
+**The `CODE:0x0000`-`0x0018` region is not the loader's vector table
+after all.** Following the real control flow (not assuming the
+hardware-standard layout applies) led to `CODE:0x0d19`
+(`loader_main_ram_clear_sp_init_then_bytecode_interp`, renamed this
+round, body `0x0c44`-`0x0d5f`): internal RAM `0x00`-`0x7f` cleared,
+`SP` set to `0x7f`, a couple of SFRs configured (`SADEN` at `0xb9`,
+`0xba`), bank-select SFR `0x96` set to `1`, then it starts running a
+**custom bytecode interpreter** over a record stream at a fixed code
+address, `CODE:0x40e5`. This is unmistakably a real `main()` — textbook
+boot sequence — which makes `CODE:0x0000`'s odd, non-`LJMP` opening
+bytes a genuine open question rather than something this round
+resolved: either hardware enters this image somewhere other than file
+offset 0, or there's a call chain into `0x0d19` this project hasn't
+traced yet. Flagged, not guessed at.
+
+**The bytecode interpreter, not native 8051 calls, is almost certainly
+how the checksum pass gets invoked.** Its record format: a leading
+byte's top bits select "bulk byte-write via the generic sink dispatcher"
+(`FUN_CODE_04c8`, which already routes bytes to internal RAM, `XDATA`,
+or a flash-adjacent helper depending on a mode value — Round 64),
+"block copy to a computed pointer", or an AND/OR bit-manipulation
+record against a small lookup table at `CODE:0xd49`. Exhaustively
+searched this whole file for every literal `LCALL`/`AJMP`/`ACALL`
+encoding that could reach `CODE:0x0018` (the checksum pass) — none
+exist anywhere. Combined with the interpreter's existence, the most
+likely explanation is that the checksum pass is reached through this
+same record-driven mechanism rather than a compiled call instruction —
+consistent with this entire project's standing finding that bank-
+crossing logic tends to be data-driven, now found a second time in a
+completely different binary. Which record type triggers it hasn't been
+pinned down yet.
+
+**Net effect**: genuine progress (the real entry point, the
+interpreter, confirmation that no native call site exists for the
+checksum pass anywhere in the file), but two Round 64 follow-ups stay
+open rather than resolved: the loader's true boot path into `0x0d19`,
+and the exact trigger for `bank_crosses_checksum_pass`. Neither changes
+Round 64's core conclusion — this remains the mechanism that walks
+banks for flash-time verification, not a live dispatcher.
+
 ## Reproducing this
 
 ```powershell
