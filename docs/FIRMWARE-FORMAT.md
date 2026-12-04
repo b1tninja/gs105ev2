@@ -130,6 +130,28 @@ dedicated pass to reimplement the exact page-sum algorithm and confirm,
 rather than left as "ruled out CRC32" — it's now a positive lead, not a
 dead end.
 
+**Tightened the discrepancy (same session): it's mathematically exactly a
+flat 32-bit byte sum, and the residual is consistently ~13-14 pages
+(3328-3584 bytes), independent of file size.** The hierarchical per-page
+structure in the disassembly (sum 256 bytes into a 16-bit page sum, add each
+page sum into a wider running total with full carry propagation) is
+mathematically identical to summing every byte individually mod 2**32 —
+there's no information loss from the page structure itself, so a flat
+`sum(bytes) mod 2**32` *should* be exact if the byte range matches. Testing
+`sum(header[0:20] + payload)` against `0x0C` across all 6 local images
+leaves a residual that, divided by 256, lands at 13-14 for every file
+regardless of total size (676 KB to 880 KB) — not proportional to the
+payload, and not explained by the trailing partial-page remainder (checked
+and ruled out: no correlation between the residual and `len(payload) % 256`
+or the byte values in that final partial page). This points at a small,
+roughly fixed-size region (on the order of 3.5 KB) that's either summed by
+the real algorithm and missing from this test, or vice versa — plausibly
+something TFTP-transfer-specific (per-packet framing/retry overhead that
+the receive buffer sees but a static file dump never would), which would
+mean this can't be fully pinned down from firmware files alone and needs
+either tracing the loader's receive-buffer code directly or a live capture
+of an actual firmware upload.
+
 This is a vendor-custom container, not a standard one: no U-Boot `uImage`
 header, no TRX `HDR0`, no SquashFS magic at offset 0 in any sample.
 
