@@ -4366,6 +4366,66 @@ and the exact trigger for `bank_crosses_checksum_pass`. Neither changes
 Round 64's core conclusion — this remains the mechanism that walks
 banks for flash-time verification, not a live dispatcher.
 
+## Round 66 — the loader has an interactive debug console, a real firmware-header format, and a genuine data-driven dispatcher
+
+Searched this file's strings directly rather than continuing to trace
+blind, and it paid off immediately: this loader carries a full
+**interactive "SPI FLASH VIEWER" debug console** (`CODE:0x61f7`) —
+commands `b` (reboot), `e`/`ev` (erase/erase+verify flash), `r` (dump
+flash), `c`/`cb` (check runtime kernel, optionally boot it if the
+checksum passes), `h` (print header), `l` (load runtime kernel), `v`
+(verbose), `m` (menu), `q` (quit) — plus a **named firmware-image
+header format**, printed verbatim: `magic_number`, `length`,
+`header_chksum`, `payload_chksum`, `reserved`, each a 32-bit field.
+This loader also embeds its own copy of the same `lwps` ("LightWeight
+Protocol Stack") networking code `FIRMWARE-FORMAT.md` already named
+from the application firmware's own string paths (`..\..\common\src\
+lwps\tcp.c`, `etharp.c`, `udp.c`, `lwps_api.c`) — it can receive a new
+image over the network (TFTP) on its own, independent of the
+application firmware's stack.
+
+**Found the checksum pass's real caller chain, from the string
+outward.** `verify_payload_checksum_then_boot_kernel` (`CODE:0x6a00`,
+renamed this round) computes/compares the payload checksum, prints
+`"Hdr Chksum Error"` / `"PayLoad Chksum Error"` / `"Chksum Correct!"`
+via a small `printf`-style engine (`format_string_printf_engine`,
+`CODE:0x507d` — a real decimal/hex formatter, not a far-bank print as
+first guessed; corrected before writing it down), and on success
+prints `"RunTime Kernel Starting...."` then calls
+`table_dispatch_call_matching_record(0,0x10)`.
+
+**That call is a genuine, working instance of this entire project's
+oldest standing hypothesis** (Round 11: the real dispatch mechanism is
+data-driven, not a static call site) — found at last, 66 rounds in,
+in the one binary that actually needed it. `table_dispatch_call_
+matching_record` (`CODE:0x09fa`/real body `0x09c6`, renamed this
+round) scans a table of 6-byte records — a 2-byte function pointer
+plus a 4-byte match key — against its caller's arguments, and on a
+match (or the fallback entry right after the terminator) **calls
+through the matched record's own stored function pointer**:
+`(**(code**)param_1)()`. Ghidra's decompiler flags it with "Could not
+recover jumptable... Too many branches" — the exact signature this
+project has seen attached to every real indirect-dispatch site it has
+ever found and failed to trace a caller for (Round 30, 39, and
+others) — except this time the caller is right there, concrete,
+reachable, and its purpose is unambiguous: **this is how the loader
+actually transfers control into the application firmware** once both
+checksums pass.
+
+**Net effect**: this closes out the dispatcher search for real, from
+the other direction. Rounds 1-60 asked "what in the application
+firmware switches banks and executes foreign code" and the honest
+answer, after exhausting every static angle, was "nothing — it isn't
+there." Round 64-66 asked "where does bank-switch-and-execute actually
+live" and found a complete, coherent answer: a separate bootloader
+binary that (1) walks banks via `bank_crosses_checksum_pass` to verify
+a freshly-flashed image's integrity, and (2) hands off execution to it
+through exactly the kind of data-driven table dispatch this project
+hypothesized from Round 11 onward but could never previously catch in
+the act. Both halves of the mechanism are now named, renamed in
+Ghidra, and documented. The application firmware never needed either
+one, which is why 60+ rounds inside it came up empty.
+
 ## Reproducing this
 
 ```powershell
