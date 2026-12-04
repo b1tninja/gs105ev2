@@ -4539,6 +4539,46 @@ itself prints the available spaces in uppercase while rejecting the
 same text lowercased) — a tooling limitation, not a firmware finding,
 so left open rather than forced.
 
+## Round 70 — narrowing the tool bug, and two more pointer-decoding guesses ruled out
+
+Went back to the Round 69 blocker with sharper tests. First, the tool
+bug is broader than last round described: it isn't that `read_memory`
+accepts `CODE` but rejects every other space — **every** explicit
+`SPACE:address` form fails the same way, `CODE:100b` included. Only a
+bare, unprefixed address (`100b`) works, and it always resolves against
+`CODE` (confirmed via `get_address_spaces`, which lists `CODE` as the
+program's `is_default` space). So this session cannot address `INTMEM`,
+`EXTMEM`, `SFR`, or `BITS` by name at all, in any case — not an
+`EXTMEM`-specific gap, a universal one. Also confirmed via `list_segments`
+that this program has no `EXTMEM` memory block mapped in the first
+place (only `CODE`, four `INTMEM` register-bank blocks, plain `INTMEM`,
+`SFR`, and `BITS` exist) — so even a working `EXTMEM` read would hit
+unmapped space here, not real firmware content; the table, if it's
+reachable at all from this image, has to be in `CODE`.
+
+Re-examined `table_dispatch_call_matching_record`'s signature
+(`char *param_1, char param_2..param_5`) against the exact bytes set
+before the Timer-0 ISR's call (confirmed via `get_assembly_context`,
+byte-for-byte: `MOV R3,#0 / MOV R2,#0x10 / MOV R1,#0xb`, then copied to
+`INTMEM 0x7d/0x7e/0x7f` in that order) — consistent with a 3-byte
+generic pointer (`{memory-type=0, high=0x10, low=0xb}`), matching
+Round 69's reading. Tried two alternate decodings of that pointer as a
+sanity check: `CODE:0x0b10` (low/high swapped) and `CODE:0x0010`
+(memory-type byte folded into the address, dropping the high byte) —
+both land in real disassemblable code (an `INC DPTR`/`MOVX` pointer-walk
+at `0b10`, and SFR-bank-select-adjacent code at `0010`, right next to
+the interrupt vector table), not a 6-byte-record table, so both are
+ruled out. `CODE:0x100b` itself (Round 69's reading) is still all
+zeros for at least 24 bytes. Net: the pointer's `0` memory-type byte
+most likely does *not* mean "plain `CODE`, use the other two bytes as a
+flat address" — probably a different generic-pointer memory-space
+convention (this is Keil-family C51 code; the usual codes distinguish
+`idata`/`xdata`/`pdata`/`code`, and this project hasn't pinned down
+which tag value this compiler used for which space). Left open rather
+than guessed at further; the real next step is finding another call
+site or a cross-reference that nails the convention, not more blind
+address arithmetic.
+
 ## Reproducing this
 
 ```powershell
