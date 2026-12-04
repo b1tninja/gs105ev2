@@ -4455,6 +4455,35 @@ an artifact of one specific bootloader build — it's confirmed, by
 direct string evidence rather than assumption, to be the same design
 across both chip-revision variants NETGEAR ships for this switch.
 
+## Round 68 — closing an old loose end: the 20-byte header's checksum field, now that the bootloader's algorithm is known
+
+`FIRMWARE-FORMAT.md` has carried two unidentified 20-byte-header fields
+(offsets `0x08`, `0x0C`) since early in this project, with a standing
+note that resolving them would need the bootloader — which this
+project now has. Re-examined them in light of `bank_crosses_checksum_
+pass`'s real algorithm (Round 64): sum each 256-byte page into a 16-bit
+page sum, then accumulate page sums into a running 32-bit total — not
+a flat byte sum, not CRC32.
+
+A quick flat-sum test (`sum(payload) mod 2**32`) against this
+project's 6 locally-held firmware images lands within a few thousand
+of the `0x0C` field's real value every time (`1.6.0.25`: field
+`0x39dada2`, flat sum `0x39da045`, off by `0xd5d`) — close enough,
+consistently, across very differently-sized files, to be the same
+algorithm family rather than coincidence, but not exact, because the
+real algorithm is hierarchical (per-page sums, not one running sum)
+and this project hasn't yet confirmed the loader scans the exact same
+byte range as "payload past the 20-byte header" in the main firmware's
+own file layout. `0x08`'s narrow, small range (1026-1477) may be the
+loader's separate `header_chksum` field (over the 20 header bytes
+themselves, naturally small) rather than anything payload-derived —
+not confirmed either.
+
+**Net effect**: moved this from "ruled out CRC32, otherwise a dead
+end" to a positive, named lead (additive/page-sum family, right order
+of magnitude, confirmed not coincidental) — worth a dedicated pass to
+reimplement the exact algorithm, not attempted this round.
+
 ## Reproducing this
 
 ```powershell

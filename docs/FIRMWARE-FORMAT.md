@@ -107,6 +107,29 @@ known build metadata, or disassembling the bootloader/loader code that
 presumably validates this header (not attempted this pass — no bootloader
 image was obtainable, see below).
 
+**Update (2026-12, `GHIDRA-NOTES.md` Round 64/68): the bootloader was obtained
+and disassembled, and offset `0x0C` is very likely a checksum of this same
+additive/page-sum family, though not yet an exact confirmed match.** The
+loader's `bank_crosses_checksum_pass` (Round 64) computes a checksum by
+summing each 256-byte page into a 16-bit page sum, then accumulating page
+sums into a running 32-bit total — not a flat byte sum and not CRC32 (already
+ruled out above). A quick flat-byte-sum test (`sum(payload) mod 2**32`)
+against all 6 locally-held firmware images lands within a few thousand of
+the `0x0C` field's actual value every time (e.g. `1.6.0.25`: field
+`0x39dada2`, flat sum `0x39da045`, off by `0xd5d`) — close enough, and
+consistently close across very differently-sized files, to be the same
+algorithm family rather than coincidence, but not an exact match because the
+real algorithm is hierarchical (per-page 16-bit sums, not a flat running
+sum) and this project hasn't yet confirmed the exact byte range the loader
+scans corresponds 1:1 to "the whole payload past offset 20" in the main
+firmware's own file layout. Offset `0x08`'s small, narrow-range value
+(1026-1477) remains unidentified; it may be the loader's separate
+`header_chksum` field (a checksum over the 20-byte header itself, which
+would naturally stay small) rather than anything payload-derived. Worth a
+dedicated pass to reimplement the exact page-sum algorithm and confirm,
+rather than left as "ruled out CRC32" — it's now a positive lead, not a
+dead end.
+
 This is a vendor-custom container, not a standard one: no U-Boot `uImage`
 header, no TRX `HDR0`, no SquashFS magic at offset 0 in any sample.
 
