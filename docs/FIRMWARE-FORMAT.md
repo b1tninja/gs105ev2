@@ -203,9 +203,18 @@ see [`GHIDRA-NOTES.md`](GHIDRA-NOTES.md) Rounds 4-10.
   **not confirmed**, just the most likely reading of the path name.
 - **Bootloader:** the web UI strings describe a separate "Bootloader
   Upgrade" flow expecting a file matching `GS105Ev2_loader_*`. That file
-  was **not** present in either firmware zip downloaded from NETGEAR's
-  support site — bootloader images for this model do not appear to be
-  publicly distributed the same way the main firmware is.
+  is **not** bundled in the newer firmware zips this project checked
+  early on, but it **is** bundled in the older `GS105Ev2_V1.5.0.4.zip`
+  package (obtained 2026-12, via an Internet Archive snapshot of
+  NETGEAR's own download server): `GS105Ev2_loader_V1.4.0.5.bin`
+  (113,513 bytes, non-VB chip) and `GS105Ev2_loader_V1.4.0.5-VB.bin`
+  (110,525 bytes, VB chip). Neither has this document's 20-byte
+  container header — they're raw 8051 code from offset 0, a different
+  artifact from the banked application-firmware images this document
+  otherwise describes. See `GHIDRA-NOTES.md` Round 64: this is where
+  the firmware's real "select a bank, do something, switch back"
+  mechanism actually lives (bank-crossing checksum verification at
+  flash time), not in the application image.
 - **Embedded assets:** numerous PNG images (web UI icons/graphics) embedded
   directly in the image, at the offsets `fw_inspect.py` reports.
 

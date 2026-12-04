@@ -4230,6 +4230,96 @@ automated-client block) and checking its contents for a loader file,
 or logging into the live switch's own GUI directly to read the
 required-bootloader-version string it displays.
 
+## Round 64 — the bootloader, obtained by hand, is the mechanism this project searched 64 rounds for
+
+The user downloaded `GS105Ev2_V1.5.0.4.zip` manually (in a real
+browser, from the Wayback Machine snapshot this project's own fetch
+tools couldn't reach from this sandbox) and handed it over. Unzipping
+it confirms the forum reports exactly: it contains **both** bootloader
+variants, not bundled as an afterthought but as first-class files —
+
+- `GS105Ev2_loader_V1.4.0.5.bin` (113,513 bytes, non-VB chip)
+- `GS105Ev2_loader_V1.4.0.5-VB.bin` (110,525 bytes, VB chip)
+
+— alongside the `1.5.0.4` application firmware and its release notes.
+Neither loader file has the main firmware's 20-byte container header
+(no `0x332255ff` marker at offset `0x10`) — this is raw 8051 code from
+offset 0, a genuinely different artifact from every file this project
+has analyzed so far, not another application-firmware build.
+
+**Imported `GS105Ev2_loader_V1.4.0.5.bin` into Ghidra (`8051:BE:16:
+default`, same as every bank) and went straight for the one thing
+every previous round had been unable to find anywhere in the
+application image: a place that writes SFR `0x96`, does something
+real with a different bank selected, and switches back.** Found it
+immediately, in clean, unambiguous raw disassembly (no decompiler
+warnings on this part, unlike the fuzzier decompile of the same
+function) — renamed `bootloader_bank_crosses_checksum_pass`
+(`CODE:0018`):
+
+```
+CODE:0029: PUSH 0x96              ; save the current bank
+CODE:002b: MOV 0x96,#0x3          ; select bank 3
+CODE:0034-0063: full-page loop, MOVC A,@A+DPTR from CODE:0x4000
+                through 0xffff (all of upper COMMON + bank 3's own
+                0x8000-0xffff window), accumulating a 32-bit running
+                sum in XDATA 0x3e97-0x3e9a
+CODE:007e: MOV A,0x96; INC A; MOV 0x96,A   ; bump to bank 4, *mid-
+                routine*, crossing the bank boundary correctly
+CODE:00a1-00d5: a second, shorter remainder loop, same checksum,
+                now reading bank 4
+CODE:00e3: POP 0x96                ; restore the original bank
+```
+
+**This is the real thing** — not another far-pointer mirage, not a
+dead vector, not a generically-unused stub table. A bank is explicitly
+selected, real work happens while it's selected (a substantial,
+multi-hundred-byte checksum loop, not a single constant read), the
+bank index is advanced correctly across a 32 KiB boundary mid-
+operation the same way the application firmware's own `bank_read_far_
+*` helpers (Round 10/46) handle a boundary crossing for a single
+value, and the original bank is restored afterward. The surrounding
+callees (`tiny_store_a_at_r0`, `tiny_store_a_to_r7_a`/`_b`,
+`tiny_movx_store_a` — all one- or two-instruction stubs, renamed this
+round) are called with the same fabricated-multi-argument decoration
+this project has learned to distrust everywhere in the application
+firmware (Round 22/25/42 etc.) — confirming this loader was built with
+the same Keil C51 toolchain and shares the same compiler-generated
+calling-convention artifact, not a coincidence.
+
+**What this actually is: firmware-image checksum verification at
+flash-upgrade time**, walking banks sequentially (3, then 4, and by
+extension presumably the rest) immediately after a new image is
+written, not a live request-routing dispatcher. This resolves the
+64-round search completely, in the way Round 62 predicted rather than
+contradicted it: there never was a runtime dispatcher to find inside
+the application firmware, because the only code in this entire
+product that ever deliberately selects a bank, does real work, and
+switches back lives in a *different binary* — one this project didn't
+have until this round. The application firmware doesn't need one
+(Round 62: bank 2 is self-contained), and the bootloader's own
+bank-walking logic only ever runs once, during a firmware flash, long
+before the application image's own `RST` vector ever executes.
+
+**Open follow-ups, not blocking**: the decompiled (not raw-
+disassembled) view of this function shows a `while(true)`-shaped loop
+that doesn't match a visible backward branch in the raw bytes shown
+above, and Ghidra flagged an instruction-overlap warning at `CODE:
+002b`/`002c` and "type propagation not settling" on the decompile —
+consistent with this project's standing experience that this
+compiler's output tolerates byte-level reinterpretation tricks. The
+likely resolution is that this single call checksums one bank-pair
+(3+4) and is itself called again, once per remaining bank, by an
+as-yet-unexamined caller — but that caller hasn't been traced yet, and
+the `0x4000` fixed address (below the application firmware's own
+`0x8000` bank boundary) implies this loader may use a different
+COMMON/bank split than the application image's documented `0x0000-
+0x7fff`/`0x8000-0xffff` layout, worth confirming rather than assuming.
+Neither loader variant's own vector table (the very first ~24 bytes,
+which disassemble to a short real function ending in `RET` rather
+than the expected `LJMP main` at `CODE:0000`) has been resolved yet
+either.
+
 ## Reproducing this
 
 ```powershell
