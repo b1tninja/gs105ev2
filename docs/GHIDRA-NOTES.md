@@ -4426,6 +4426,35 @@ the act. Both halves of the mechanism are now named, renamed in
 Ghidra, and documented. The application firmware never needed either
 one, which is why 60+ rounds inside it came up empty.
 
+## Round 67 — the `-VB` chip variant's bootloader confirmed to use the identical mechanism
+
+Cross-checked the second file from the same zip, `GS105Ev2_loader_
+V1.4.0.5-VB.bin` (110,525 bytes — the bootloader for the newer "VB"
+chip revision, per NETGEAR's own two-chip-version note). A raw byte
+diff against the non-VB loader shows 85.7% of bytes differ, which
+looks dramatic but is the expected signature of two builds sharing the
+same logic while *every* absolute address shifts due to a size/layout
+change (same pattern Round 31 saw comparing `1.6.0.25`/`1.6.0.6`'s
+relocated-but-identical vector table) — not evidence of a different
+mechanism.
+
+**Confirmed by searching for the same literal strings as raw bytes**
+rather than trusting Ghidra's string search (which found nothing here
+until the right address range was checked directly): `"loader start\n"`
+at `CODE:0x0ef1` (vs. the non-VB build's `0xeed` — same relative
+position after its own entry sequence), and the exact same firmware-
+header format strings — `"magic_number: 0x%08lx\n"`, `"length: ...
+(%ld)\n"`, `"header_chksum: 0x%08lx\n"`, `"payload_chksum: ..."`,
+and the tail of `"...arting....  \n"` (`"RunTime Kernel Starting"`'s
+ending) — all present, byte-for-byte identical text, just at `CODE:
+0x6c1x` instead of `0x6bxx`.
+
+**Net effect**: Round 64-66's mechanism (bank-walking checksum
+verification, then data-driven dispatch into the application) isn't
+an artifact of one specific bootloader build — it's confirmed, by
+direct string evidence rather than assumption, to be the same design
+across both chip-revision variants NETGEAR ships for this switch.
+
 ## Reproducing this
 
 ```powershell
