@@ -4649,6 +4649,61 @@ renamed this round), which `LCALL`s this second, narrower entry point
 into the same checksum logic for another bank pair, immediately before
 `verify_payload_checksum_then_boot_kernel` boots the kernel.
 
+## Round 72 — turning Round 71's fix into a method: walk real xrefs for more orphaned call targets, not blind re-analysis
+
+After confirming Round 71, the open question was how to use it: full
+`reanalyze`/`run_analysis` was considered and rejected — this program's
+76 functions, renames, and plate comments are all `USER_DEFINED` and
+auto-analysis generally respects that, but a full re-analysis re-walks
+every analyzer (reference propagation, function ID, switch recovery)
+over a binary this project has spent 11 rounds hand-correcting, for no
+clear benefit and real risk of silently reshaping something already
+verified. Chose a targeted method instead, directly modeled on what
+actually resolved Round 71: **walk every already-disassembled
+instruction's real control-flow targets (call and jump) and flag any
+whose destination has no instruction defined** (`run_script_inline`,
+iterating `Listing.getInstructions()` and each instruction's
+`getFlows()`). This is "assert the known-real call graph is fully
+walked" as a repeatable check, not a one-off.
+
+Scanned all 1,771 instructions disassembled so far and found 25
+targets with nothing defined at them. Checked the most interesting
+one first — `CODE:0x52b6 ACALL 0x5220`, a genuine call, not a
+conditional branch — and it reproduced Round 71 exactly: `0x5220` is
+the operand byte of an `SJMP +0x17` at `CODE:0x521f`-`0x5220`. Cleared
+that `SJMP` the same way (`run_script_inline`) and Ghidra confirmed,
+byte for byte: `DEC @R1 / CLR CY / MOV A,R7 / RLC A / MOV R7,A / MOV
+A,R6 / RLC A / MOV R6,A / ...` — a multi-register left-rotate-through-
+carry chain across `R7:R6:R5:R4:R3`, entered mid-loop by a sibling
+routine. Named `overlapping_entry_dec_r1_then_multibyte_rlc_chain`
+(`CODE:0x5220`). **Two confirmed instances now** (the other: Round
+71's `CODE:0x0016`) — this trailing-operand-byte dual-interpretation
+trick is a real, recurring code-density technique in this toolchain's
+output, not a one-off worth a single footnote.
+
+The remaining 24 orphaned targets are a different, more mundane
+category: plain linear-sweep gaps, not overlap tricks — confirmed by
+checking one, `CODE:0x6157` (the first of a long `JB 0x20/0x30,...`
+chain right after an `LCALL 0x507d` / `LJMP 0x5deb` pair at
+`CODE:0x614f`-`0x6154`): `disassemble_bytes` placed clean, non-
+conflicting instructions there on the first try (no clear-and-redefine
+needed, unlike `0x0016`/`0x5220`), and `create_function` succeeded
+immediately (56-byte body, `CODE:0x6157`-`?`). Bit tests on `0x20`/
+`0x30` immediately following a format-engine call (`format_string_
+printf_engine` is `CODE:0x507d`) are a plausible lead toward
+character-class parsing (the console's single-letter commands?), but
+left unnamed and untraced this round — a real next thread, not
+resolved here. The other 22 (`CODE:0x6160`-`0x61cf`, all `JB 0x30,...`,
+and a few more at `CODE:0xc67`/`0xcda`/`0x52xx`) are the same category,
+not individually walked yet.
+
+**Recommendation going forward**: don't run full auto-analysis on this
+program. Keep using this orphaned-xref scan as the repeatable check —
+rerun it after any new region gets disassembled, since clearing one
+conflict can't retroactively fix others, and it is the direct,
+cheap way this project now has to find more instances of the Round 71
+trick (or rule out that there are more) instead of relying on luck.
+
 ## Reproducing this
 
 ```powershell
