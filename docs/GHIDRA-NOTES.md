@@ -4860,6 +4860,51 @@ prose above is left as-is, with this round as the correction layered on
 top, same honesty standard as every other retracted lead in this
 project.
 
+## Round 77 — correcting Round 75's own boot-call claim: `DPTR` isn't `0x3e78` by the time the dispatcher runs
+
+Kept digging on the dispatcher by trying to pin down the one piece
+Round 75 left open — whether `DPTR`'s value at either call site is
+actually traceable through execution history rather than genuinely
+unknowable. Took a side path first (checking whether `R3`'s value in a
+far-pointer-looking setup is a constant "this is a CODE pointer" tag,
+by testing it against a *different* `format_string_printf_engine`
+call elsewhere in the file) and it fell apart immediately: that other
+call site's `R3:R2:R1` was `0xff:0x65:0xb8`, not `0x82:xx:xx`, and
+neither that triple nor the live `DPTR` (`0x430e`, leftover from an
+unrelated earlier call) pointed at a string — `CODE:0x430e` is plain
+code, not text. So `R3` is not a fixed memory-type tag; the Round 75
+"confirmation" via the `"RunTime Kernel Starting...."` string match was
+very likely coincidence, not a decoded convention. Dropped that side
+thread — resolving `format_string_printf_engine`'s own calling
+convention is a real, separate investigation, not part of the
+dispatcher.
+
+**The actual correction**, following that thread back to the
+dispatcher: disassembled `format_string_printf_engine`'s own entry
+(`CODE:0x507d`) and its first instruction is `MOV DPTR,#0x430b` — a
+**fixed constant**, with no `PUSH DPH`/`PUSH DPL` anywhere in its
+prologue. That means `format_string_printf_engine` does **not**
+preserve the caller's `DPTR` across the call. So Round 75's claim that
+the boot call (`CODE:0x6a95`) enters `table_dispatch_call_matching_
+record` with `DPTR` still at `0x3e78` is wrong — `DPTR` is set to
+`0x3e78` at `CODE:0x6a82`, yes, but `LCALL 0x507d` (the `"RunTime
+Kernel Starting...."` printf, at `CODE:0x6a8e`) runs *after* that and
+clobbers `DPTR` before the dispatcher ever executes. Reading
+`CODE:0x3e78` and finding it zero (Round 75) was checking the wrong
+value — correct bytes, wrong question.
+
+The real determinant is **`format_string_printf_engine`'s own `DPTR`
+exit state** after printing that specific string — a value that's
+fully deterministic given the function's logic and that exact format
+string, but not yet traced; doing so means working out the engine's
+own internal `DPTR` bookkeeping (its prologue alone touches a fixed
+internal buffer at `0x430b`+ and some loop over bit `0x0f`/bytes
+`0x13`-`0x17`, not yet understood). That's a scoped, concrete next step
+for a future round, not attempted here. The Timer-0 ISR half of Round
+75 is unaffected by this correction — that one was confirmed directly
+from the ISR's own real `PUSH`/`POP DPH`/`DPL` instructions, not
+inferred from a leftover value the way the boot-call claim was.
+
 ## Reproducing this
 
 ```powershell
