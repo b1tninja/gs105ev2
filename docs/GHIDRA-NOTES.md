@@ -5124,6 +5124,51 @@ and_sign_helper_PARTIAL` and left there: confirms the new tool surfaces
 genuine leads, not just noise, but fully understanding it is real
 printf-internals work, which stays out of scope per Round 80.
 
+## Round 84 — the loader has its own copy of `bank_read_far_byte`; does not reopen Round 60
+
+Used `BankSelectDispatchScanner`'s own underlying byte pattern
+(`PUSH 0x96; ...; MOV 0x96,#imm`) as a raw `search_byte_patterns`
+query (`"C0967596"`) across the whole loader image, independent of
+what's disassembled, specifically to check for a **second** bank-
+select site beyond `bank_crosses_checksum_pass`. Found one:
+`CODE:0x02de`, plus the identical offset in the `-VB` variant
+(`CODE:0x0029` for the first site, confirmed matching; a second
+match in `-VB` too) -- a real, additional cross-check the scanner
+itself doesn't do (it only walks committed instructions), confirming
+this bank-select mechanism generalizes across both chip variants at
+the primitive level, not just the one checksum routine Round 67
+already cross-confirmed.
+
+Disassembled and traced `CODE:0x02de` (renamed `copy_5_dwords_from_
+bank3_0x5000_to_xdata_49bc`): selects bank 3, copies five 4-byte
+chunks from `CODE:0x5000`-`0x5013` to `XDATA 0x49bc`-`0x49cf`,
+restores the bank, then loads `R3:R2:R1 = 1:0x49:0xbc` and `RET`s --
+using pre-loaded registers at return as an implicit "hand back this
+pointer" convention. Immediately following it in memory:
+`CODE:0x0328` (renamed `bank_read_far_byte_loader_copy`) --
+`PUSH 0x96; MOV A,R3; DEC A; ANL A,#0x3f; MOV 0x96,A; MOV DPL,R1;
+MOV DPH,R2; CLR A; MOVC A,@A+DPTR; POP 0x96; RET`. Checked this
+against the application firmware's own code on a hunch, and it's
+**byte-for-byte identical** to `bank_read_far_byte`
+(`common_bank0.bin` `CODE:0x108d`-`0x109c`, inside the already-known
+Round 10/46 four-helper family, confirmed via `search_byte_patterns`
++ `get_assembly_context`, not assumed from memory) -- `R3` encodes
+the bank number (minus one, masked to 6 bits), `R2:R1` the 16-bit
+in-bank offset.
+
+**Does not reopen Round 60.** That round exhaustively searched for
+callers of the application firmware's four `bank_read_far_*` helpers
+and found none anywhere; checked this bootloader copy the same way
+(`get_xrefs_to`) and got the same result -- zero callers, here too.
+What this round actually establishes is narrower but still real: the
+bootloader independently implements the exact same generic-pointer-
+dereference primitive as the application firmware, reinforcing Round
+64's observation that both images share the same Keil C51 toolchain
+and runtime lineage, right down to this specific routine's bytes.
+Worth knowing, not worth overclaiming as "the dispatcher, finally" --
+it isn't; it's the same already-documented, already-dead-ended helper
+family, just now confirmed to exist twice.
+
 ## Reproducing this
 
 ```powershell
