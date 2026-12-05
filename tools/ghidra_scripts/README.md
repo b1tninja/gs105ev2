@@ -50,24 +50,28 @@ travels to a different firmware:
 - `FarPointerMirageChecker.java` -- **Keil C51-specific**, not generic
   8051: automates the single most-repeated manual lesson in this
   project (Rounds 22, 25, 29, 61, 75/77 -- "GHIDRA-NOTES.md"'s
-  "far-pointer mirage" rule): flags any call preceded by an
-  `R3`/`R2`/`R1` immediate-load setup whose callee never references
-  those registers in its own first several instructions. This only
-  means anything because Keil C51's classic non-reentrant calling
-  convention passes a generic far pointer as `R3:R2:R1` (`R3` the
-  memory-type/bank tag, confirmed against Keil's own documented L51
-  banked-linker trampoline shape found in this exact firmware -- see
-  GHIDRA-NOTES.md's "auto-generated inter-bank call glue" finding, 29
-  near-identical bank-switch stubs, a textbook Keil/L51 artifact, not
-  something a different 8051 toolchain would produce). Run against
-  this project's own loader binary, it flags exactly the calls this
-  project already identified by hand as fabricated/irrelevant register
-  setups (`tiny_store_a_at_r0`, `format_string_printf_engine`, and
-  others) -- a real, specific confirmation, not a guess at what it
-  should find. Pointed at 8051 firmware built with a different
-  toolchain (SDCC, IAR, Raisonance, hand-written assembly), expect
-  noise, not signal -- the calling convention it's checking for simply
-  wouldn't be there.
+  "far-pointer mirage" rule). Checks all six register groups ARM's own
+  current Cx51 User's Guide documents for passing up to 3 parameters
+  in registers (`support.arm.com/documentation/101655/0961/...`,
+  "Passing in Registers" -- read directly, Round 87, not inferred):
+  `R7`; `R5`; `R3`; `R6:R7`; `R4:R5`; `R2:R3`; `R4-R7`; and `R1:R2:R3`
+  for a generic pointer specifically, which per that same table is
+  used for a generic-pointer argument **regardless of its position**
+  (every other type's registers shift by position; a generic pointer's
+  never do). For every call where one of these groups is fully set by
+  immediate loads but the callee's own first several instructions
+  never reference the whole group, it's flagged -- deduplicated so a
+  call matching more than one overlapping group (e.g. `R3` and
+  `R2:R3` and `R1:R2:R3` all at once) is reported once, under its
+  largest matching group, not three times over. Run against this
+  project's own loader binary: 84 deduplicated findings, all matching
+  calls this project already identified by hand as fabricated/
+  irrelevant register setups (`tiny_store_a_at_r0`, `format_string_
+  printf_engine`, and others) -- a real, specific confirmation, not a
+  guess at what it should find. Pointed at 8051 firmware built with a
+  different toolchain (SDCC, IAR, Raisonance, hand-written assembly),
+  expect noise, not signal -- this exact register table is Keil's, not
+  the 8051 ISA's.
 
 ## Running these
 
