@@ -4935,6 +4935,29 @@ retracted console-dispatch framing) to reflect this. The dispatch
 *mechanism* itself (Round 66/75/77) is unaffected — this round only
 narrows what actually calls it.
 
+## Round 79 — confirmed no third call site; "is the ISR branch dead code" stays open, not resolved either way
+
+Two closeouts. First, a clean negative: searched for `LCALL 0x09c6`
+(the dispatcher's real body, bypassing the `SJMP` thunk at `0x09fa`)
+the same way Round 75 found the second `LCALL 0x09fa` call — nothing.
+Confirmed: exactly two call sites into `table_dispatch_call_matching_
+record` exist in this file, full stop, not "two found so far."
+
+Second, tried to settle Round 78's open question — does anything
+*else* write the Timer-0 ISR's branch-selector bit (bit-address
+`0x00` = `INTMEM 0x20` bit 0), beyond the `SETB`/`CLR`/plain-`MOV`
+forms Round 75 already ruled out — by searching for the byte-level
+logic-op forms (`ORL 0x20,A` / `ORL 0x20,#imm` / `ANL 0x20,...`).
+Raw byte matches turned up (`CODE:0x6180`, `0x6425`, `0xc4c7`,
+`0xc4e4`, `0xc7f6`, `0xc8fb`), but **none of them sit inside a region
+this project has disassembled** (`get_assembly_context` reports "No
+instruction at address" for every one) — so they can't be confirmed as
+real instructions versus coincidental byte matches inside something
+else entirely. This is a genuine coverage limit (most of this 64 KiB
+image still isn't linearly disassembled), not a result — the "is this
+branch dead code" question stays exactly as open as Round 78 left it,
+neither confirmed nor ruled out this round.
+
 ## Reproducing this
 
 ```powershell
