@@ -13,31 +13,42 @@
 // register), but takes any SFR address, since other NETGEAR switch
 // firmware on a related 8051 variant would plausibly use a different one.
 //
-// Deliberately scans the WHOLE instruction stream linearly rather than
-// trusting Ghidra's own Function bodies: verified directly against this
-// project's own program (GS105Ev2_loader_V1.4.0.5.bin) that doing it by
-// function produces a false negative on the exact pattern this script
-// exists to find -- Round 64's bank_crosses_checksum_pass has a Ghidra-
-// recognized body only 6 bytes long (the same chronic function-boundary
-// truncation this whole project kept hitting), nowhere near the real
-// PUSH/MOV/POP 100+ bytes later that are still part of the same routine
-// by straight-line execution. A RET/RETI is used as the "end of routine"
-// boundary instead, since that's a real property of the bytes rather
-// than a Ghidra analysis artifact that can be wrong independent of them.
+// Scans RAW BYTES in every initialized CODE-space memory block directly
+// (PUSH direct = 0xC0, MOV direct,#imm = 0x75, POP direct = 0xD0, matching
+// <sfr> as the direct-address operand) -- it deliberately does NOT depend
+// on anything being disassembled first. Two earlier versions of this
+// script did (first per-Function body, then per-committed-Instruction),
+// and both produced a real, demonstrated false negative: Round 64's own
+// bank_crosses_checksum_pass was undisassembled at the time (narrated from
+// raw bytes, never actually committed to Ghidra's database), and Round
+// 84 found a second, genuinely real bank-select site purely via a raw
+// search_byte_patterns query that the instruction-walking version would
+// never have reached on its own. Scanning bytes directly closes both
+// gaps at once, at the cost of needing the window-size bounds below
+// instead of a real "where does this routine end" boundary -- a
+// deliberate trade given how often this project's own function/
+// instruction boundaries have turned out to be wrong independent of the
+// bytes.
 //
 //@category GS105Ev2.Firmware
 //@menupath Analysis.GS105Ev2.Scan For Bank-Select Dispatch Pattern
 
-import java.util.ArrayList;
-import java.util.List;
-
 import ghidra.app.script.GhidraScript;
-import ghidra.program.model.listing.Instruction;
-import ghidra.program.model.listing.Listing;
+import ghidra.program.model.address.Address;
+import ghidra.program.model.mem.Memory;
+import ghidra.program.model.mem.MemoryBlock;
 
 public class BankSelectDispatchScanner extends GhidraScript {
 
 	private static final int DEFAULT_BANK_SELECT_SFR = 0x96;
+	private static final int PUSH_DIRECT = 0xC0;
+	private static final int MOV_DIRECT_IMMEDIATE = 0x75;
+	private static final int POP_DIRECT = 0xD0;
+
+	/** How far past a PUSH to look for the matching MOV <sfr>,#imm ("select"). */
+	private static final int SELECT_WINDOW_BYTES = 32;
+	/** How far past the select to look for the matching POP <sfr> ("restore"). */
+	private static final int RESTORE_WINDOW_BYTES = 512;
 
 	@Override
 	protected void run() throws Exception {
@@ -46,67 +57,102 @@ public class BankSelectDispatchScanner extends GhidraScript {
 			"Direct address of the bank-select SFR to look for (hex, no prefix)",
 			Integer.toHexString(DEFAULT_BANK_SELECT_SFR));
 		try {
-			bankSelectSfr = Integer.parseInt(input.trim(), 16);
+			bankSelectSfr = Integer.parseInt(input.trim(), 16) & 0xFF;
 		}
 		catch (NumberFormatException e) {
 			println("Could not parse '" + input + "' as hex -- using default 0x"
 				+ Integer.toHexString(DEFAULT_BANK_SELECT_SFR));
 		}
-		String sfrHex = "0x" + Integer.toHexString(bankSelectSfr);
 
-		Listing listing = currentProgram.getListing();
-		Instruction instruction = listing.getInstructions(true).hasNext()
-				? listing.getInstructions(true).next()
-				: null;
-
-		boolean sawPush = false;
-		boolean sawSelect = false;
-		List<String> evidence = new ArrayList<>();
+		Memory memory = currentProgram.getMemory();
 		int hits = 0;
-		int scanned = 0;
+		long bytesScanned = 0;
 
-		while (instruction != null) {
+		for (MemoryBlock block : memory.getBlocks()) {
 			if (monitor.isCancelled()) {
 				break;
 			}
-			scanned++;
-
-			String text = instruction.toString();
-			String mnemonic = instruction.getMnemonicString();
-
-			if (text.toLowerCase().contains(sfrHex)) {
-				if (mnemonic.equalsIgnoreCase("PUSH")) {
-					sawPush = true;
-					sawSelect = false;
-					evidence.clear();
-					evidence.add(instruction.getMinAddress() + ": " + text + "  (save)");
-				}
-				else if (mnemonic.equalsIgnoreCase("MOV") && sawPush) {
-					sawSelect = true;
-					evidence.add(instruction.getMinAddress() + ": " + text + "  (select)");
-				}
-				else if (mnemonic.equalsIgnoreCase("POP") && sawPush && sawSelect) {
-					evidence.add(instruction.getMinAddress() + ": " + text + "  (restore)");
-					println("Candidate (bank-select dispatch pattern):");
-					for (String line : evidence) {
-						println("  " + line);
-					}
-					hits++;
-					sawPush = false;
-					sawSelect = false;
-					evidence.clear();
-				}
+			if (!block.isInitialized() || !isCodeSpace(block)) {
+				continue;
 			}
 
-			if (mnemonic.equalsIgnoreCase("RET") || mnemonic.equalsIgnoreCase("RETI")) {
-				sawPush = false;
-				sawSelect = false;
-				evidence.clear();
-			}
+			Address blockStart = block.getStart();
+			Address blockEnd = block.getEnd();
+			long blockLength = block.getSize();
+			bytesScanned += blockLength;
 
-			instruction = instruction.getNext();
+			for (long offset = 0; offset < blockLength - 1; offset++) {
+				if (monitor.isCancelled()) {
+					break;
+				}
+				Address pushAddr = blockStart.add(offset);
+				if (readUnsignedByte(block, pushAddr) != PUSH_DIRECT) {
+					continue;
+				}
+				if (readUnsignedByte(block, pushAddr.add(1)) != bankSelectSfr) {
+					continue;
+				}
+
+				Address selectAddr =
+					findMatch(block, pushAddr.add(2), blockEnd, SELECT_WINDOW_BYTES,
+						MOV_DIRECT_IMMEDIATE, bankSelectSfr);
+				if (selectAddr == null) {
+					continue;
+				}
+
+				Address afterSelect = selectAddr.add(3); // opcode + direct-addr + immediate
+				Address restoreAddr = findMatch(block, afterSelect, blockEnd,
+					RESTORE_WINDOW_BYTES, POP_DIRECT, bankSelectSfr);
+				if (restoreAddr == null) {
+					continue;
+				}
+
+				println("Candidate (bank-select dispatch pattern):");
+				println("  " + pushAddr + ": PUSH 0x" + Integer.toHexString(bankSelectSfr)
+					+ "  (save)");
+				println("  " + selectAddr + ": MOV 0x" + Integer.toHexString(bankSelectSfr)
+					+ ",#imm  (select)");
+				println("  " + restoreAddr + ": POP 0x" + Integer.toHexString(bankSelectSfr)
+					+ "  (restore)");
+				hits++;
+			}
 		}
 
-		println("Scanned " + scanned + " instructions. Bank-select dispatch candidates: " + hits);
+		println("Scanned " + bytesScanned + " bytes across all initialized CODE blocks. "
+			+ "Bank-select dispatch candidates: " + hits);
+	}
+
+	/** Raw byte-pattern search for a 2-byte opcode+direct-address pair within a window. */
+	private Address findMatch(MemoryBlock block, Address from, Address blockEnd, int windowBytes,
+			int opcode, int directAddress) {
+		Address limit = from.add(windowBytes);
+		if (limit.compareTo(blockEnd) > 0) {
+			limit = blockEnd;
+		}
+		Address current = from;
+		while (current.compareTo(limit) < 0) {
+			if (readUnsignedByte(block, current) == opcode
+				&& readUnsignedByte(block, current.add(1)) == directAddress) {
+				return current;
+			}
+			current = current.add(1);
+		}
+		return null;
+	}
+
+	private int readUnsignedByte(MemoryBlock block, Address address) {
+		try {
+			if (!block.contains(address)) {
+				return -1;
+			}
+			return block.getByte(address) & 0xFF;
+		}
+		catch (Exception e) {
+			return -1;
+		}
+	}
+
+	private boolean isCodeSpace(MemoryBlock block) {
+		return block.getStart().getAddressSpace().getName().equalsIgnoreCase("CODE");
 	}
 }

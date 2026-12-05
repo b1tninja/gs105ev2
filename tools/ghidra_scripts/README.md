@@ -31,12 +31,17 @@ lessons this project learned the hard way, by hand, more than once:
   register). This is the mechanism 63 rounds of searching the
   application firmware never found, because it only exists in the
   bootloader (Round 64) -- this script would have shown that directly.
-  Deliberately scans the whole instruction stream linearly rather than
-  trusting Ghidra's own function bodies, after verifying directly that
-  doing it per-function produces a false negative on this exact
-  binary's own founding example (its Ghidra-recognized body is 6 bytes
-  long; the real pattern is 100+ bytes further in, same straight-line
-  routine).
+  Scans raw bytes in every initialized CODE block directly, not
+  anything already disassembled -- two earlier versions (per-`Function`
+  body, then per-committed-`Instruction`) each produced a real,
+  demonstrated false negative on this project's own loader binary: the
+  founding example's body is 6 bytes long in Ghidra's own analysis (the
+  real pattern is 100+ bytes further in, same routine by straight-line
+  execution), and a *second* real site (Round 84) was undisassembled
+  entirely at the time. The byte-level version independently finds
+  both, on both chip variants, with no manual help (verified: 2-for-2
+  on `GS105Ev2_loader_V1.4.0.5.bin` and its `-VB` sibling, matching
+  what Round 64/84 found by hand).
 - `FarPointerMirageChecker.java` -- automates the single most-repeated
   manual lesson in this project (Rounds 22, 25, 29, 61, 75/77 --
   "GHIDRA-NOTES.md"'s "far-pointer mirage" rule): flags any call

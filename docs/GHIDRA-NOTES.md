@@ -5169,6 +5169,29 @@ Worth knowing, not worth overclaiming as "the dispatcher, finally" --
 it isn't; it's the same already-documented, already-dead-ended helper
 family, just now confirmed to exist twice.
 
+## Round 85 — improving `BankSelectDispatchScanner`: raw bytes, not disassembly state
+
+Round 84 exposed the exact limitation this round fixes: the scanner
+only ever walked already-committed instructions, so it structurally
+could not have found Round 84's second site on its own -- that one
+only turned up via a manual raw `search_byte_patterns` query. Rewrote
+`BankSelectDispatchScanner.java` to scan raw bytes in every
+initialized `CODE` memory block directly (`PUSH`/`MOV`/`POP` opcodes
+matched byte-for-byte against the target SFR), independent of
+anything being disassembled first.
+
+Verified properly, not just compiled: run inline against
+`GS105Ev2_loader_V1.4.0.5.bin` with zero manual assistance, it finds
+**exactly** both real sites (`0x0029`/`0x002b`/`0x00e3` and
+`0x02de`/`0x02e0`/`0x031f`) and nothing else. Run against the `-VB`
+sibling, same result at the corresponding offsets
+(`0x0029`/`0x002b`/`0x00e3`, matching exactly, and
+`0x028a`/`0x028c`/`0x02cb`) -- which also **fully confirms** Round
+84's `-VB` second-site hedge (there, only a raw byte-pattern match on
+the `PUSH`/`MOV` pair had been checked, not the complete triple with a
+real `POP` closing it). Two-for-two on both binaries, no false
+positives, no manual disassembly needed first.
+
 ## Reproducing this
 
 ```powershell
