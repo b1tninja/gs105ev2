@@ -4994,6 +4994,45 @@ this thread; if that driver work happens for its own reasons in a
 future round, the dispatcher's boot-call `DPTR` value would be a
 natural side benefit, not the other way around.
 
+## Round 81 — found the missing write: the ISR's dispatch branch is live, not dead code (retracts Round 78/79's doubt)
+
+A loose end from Round 80's UART-driver tracing turned out to answer
+Round 75/78/79's standing open question directly. Followed `FUN_CODE_
+04aa`'s real behavior (the function both the console loop and the
+printf engine call constantly) past its decompiled, `_0_0 = ... != 0`
+boolean framing and into its actual tail: it computes `(param_1 + 1 +
+SFR_0xbb)` (`SFR_0xbb` — a chip-specific register, not standard
+core-8051, likely UART-adjacent, not yet identified), then `AJMP`s to
+`CODE:0x0006` — a legitimate shared-tail reuse sitting *inside* the
+`RST` vector's own function body (`FUN_CODE_0000`, not a mirage, just
+compact code sharing — confirmed via `get_assembly_context`, not
+guessed). That tail does `CLR CY; JZ (skip); SETB CY; MOV 0x00,C`.
+
+**`MOV 0x00,C` writes bit-address `0x00`** — the exact bit the Timer-0
+ISR tests (`JB 0x00,0x0e0f`, Round 69's original find). Rounds 75 and
+79 searched for `SETB 0x00`/`CLR 0x00` (dedicated bit instructions) and
+a direct byte-level `MOV`/`ORL`/`ANL` on the containing byte and found
+nothing — because the real write uses a third encoding, "move the
+carry flag into a bit," that neither search checked. Renamed the
+function `byte_compare_writes_isr_dispatch_flag_bit0` (`CODE:0x04aa`).
+
+`get_xrefs_to` shows **25+ call sites**, overwhelmingly from
+`console_main_loop_plain_char_compare_dispatch` (every multi-character
+command compare — `"ev"`, `"cb"`, etc. — goes through this) and from
+`format_string_printf_engine`'s character-fetch chain. This is hot,
+constantly-executing code, not an edge case.
+
+**This retracts Round 78/79's "possibly genuinely unreached" framing**
+for the ISR's dispatch branch. It's reachable, and it *will* run
+whenever Timer-0 ticks while this bit happens to be clear from one of
+these 25+ call sites' last comparison. What determines, in practice,
+whether that bit is clear or set at any given moment — i.e. what the
+dispatch branch is actually *for*, functionally — is still open; this
+round establishes that it's live, not what triggers it meaningfully.
+Updated the plate comments on `CODE:0x04aa` and the ISR (`CODE:0x0deb`)
+to record the correction; the Round 78/79 prose above is left as-is,
+same as every other retracted lead in this project.
+
 ## Reproducing this
 
 ```powershell
