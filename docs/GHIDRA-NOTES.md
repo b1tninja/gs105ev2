@@ -4766,6 +4766,83 @@ not-yet-disassembled gap — that judgment (does the decoded result look
 like real code or garbage) stays manual, same as every other finding
 in this project.
 
+## Round 75 — correcting Rounds 69-71's own calling-convention guess: the table pointer is `DPTR`, not `R3:R2:R1`/`INTMEM 0x7d-0x7f`
+
+Went back to "keep digging on the dispatcher" with a fresh angle: found
+a **second real call site** into `table_dispatch_call_matching_record`
+by searching for the literal `LCALL 0x09fa` encoding (`search_byte_
+patterns("1209FA")`) instead of relying on `get_xrefs_to`, which this
+whole time has only ever shown the Timer-0 ISR call — the boot-handoff
+call turns out to be at `CODE:0x6a95`, inside `verify_payload_checksum_
+then_boot_kernel`'s own chain, right after the `"RunTime Kernel
+Starting...."` printf (confirmed: that string's real address is
+`CODE:0x6ba0`, and the same printf call site's `R2:R1` pair, read as a
+big-endian 16-bit CODE address with `R3` as a constant `0x82` "this is
+a CODE pointer" tag, lands exactly on it — a clean, independent
+confirmation of this toolchain's generic-pointer convention for
+**that** callee, unrelated to the dispatcher).
+
+Comparing this new call site's register setup (`R2=0x10, R1=0x0`, `R3`
+left at a leftover `0x82`) against the Timer-0 ISR's (`R3=0, R2=0x10,
+R1=0xb`, explicitly copied to `INTMEM 0x7d/0x7e/0x7f`) showed they
+don't agree on anything except `R2`. That contradiction forced a real
+re-check, instead of patching the theory again: disassembled
+`table_dispatch_call_matching_record`'s *actual body* (`CODE:0x09c6`)
+byte for byte, rather than trusting Ghidra's decompiled parameter list
+(`char *param_1, char param_2..param_5`) a fourth round in a row — and
+the real mechanism doesn't read `param_1` from any register or global
+at all:
+
+```
+CODE:09c6: CLR A        ; MOVC A,@A+DPTR   -- record byte 0
+CODE:09ca: MOV A,#1     ; MOVC A,@A+DPTR   -- record byte 1
+                         ; (both zero -> terminator, fall through)
+CODE:09cf: INC DPTR ; INC DPTR
+CODE:09d1: MOVC A,@A+DPTR  (into R0)       -- next record's ptr, high byte
+CODE:09d3: MOV A,#1     ; MOVC A,@A+DPTR   -- next record's ptr, low byte
+CODE:09d6: MOV DPL,A    ; MOV DPH,R0       -- rebuild DPTR from those 2 bytes
+CODE:09da: CLR A ; JMP @A+DPTR             -- tail-call through it
+```
+
+**The table pointer is `DPTR` itself** — not a parameter Ghidra
+invented. Round 66's logic (terminator falls through to the record
+right after it) was right; Rounds 69-71 were wrong about *how the
+pointer gets there*, by trusting the decompiler's fabricated register/
+global mapping over the callee's own instructions — the exact mirage
+this project has a standing rule against, just missed on its own
+output this time.
+
+Checked whether either known call site sets `DPTR` deliberately: no.
+The boot call leaves `DPTR` at `0x3e78` (set earlier for an unrelated
+`MOVX A,@DPTR` flag read inside the same function, then never
+reloaded); the Timer-0 ISR explicitly `PUSH`es/`POP`s `DPTR` around its
+*entire* body (standard ISR hygiene — preserving whatever the
+interrupted code's `DPTR` happened to be, not setting a deliberate
+value for this call). Read `CODE:0x3e78` directly: all zero for at
+least 4 bytes — exactly what the dispatcher's own terminator logic
+would treat as "no records, fall through to the pointer right after
+it," which is also zero here. Consistent with `0x3e78` being intended
+as **runtime-populated scratch RAM** (it's read via `MOVX`, XDATA
+semantics, immediately before this), not a static ROM table — the same
+"unknowable from a static file" conclusion Round 70 reached for
+`EXTMEM`, just reached independently this time, for a different
+reason.
+
+**Net result**: the dispatch mechanism itself (Round 66) stands, fully
+confirmed now at the instruction level. But neither observed call site
+has a table address this project can read out of the static image —
+not because of a tool bug this time, but because the real pointer is
+established by execution history (interrupt timing, or a prior
+function's internal exit state) that a static disassembly of the call
+site can't see. The `INTMEM 0x7d/0x7e/0x7f` writes Round 69 found are
+real (confirmed again this round) but are **not** part of this calling
+convention — their actual purpose is still open (nothing anywhere reads
+them back via a plain `MOV A,0x7d`, checked this round). Updated the
+plate comment on `CODE:0x09fa` to reflect all of this; the Round 69-71
+prose above is left as-is, with this round as the correction layered on
+top, same honesty standard as every other retracted lead in this
+project.
+
 ## Reproducing this
 
 ```powershell
