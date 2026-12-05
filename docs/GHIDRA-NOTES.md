@@ -4579,6 +4579,60 @@ than guessed at further; the real next step is finding another call
 site or a cross-reference that nails the convention, not more blind
 address arithmetic.
 
+## Round 71 — a strong, xref-confirmed lead on the checksum pass's own caller (not yet a full resolution)
+
+Went back to `verify_payload_checksum_then_boot_kernel` (`CODE:0x6a00`)
+to re-derive its real call chain with Ghidra's own disassembler rather
+than trust the stale decompile (which showed unrelated-looking
+`tiny_store_a_at_r0` arithmetic — a function-boundary artifact: the
+real body is `CODE:6a00`-`6a14`, 21 bytes, ending in a parameter-
+marshaling `LCALL 0x0892`, the same truncation pattern already seen at
+`CODE:0x0018`). Created a function at the fallthrough address
+`CODE:0x6a15` and disassembled it (Ghidra-confirmed, not hand-decoded):
+
+```
+CODE:6a15: MOV DPTR,#0x3e89
+CODE:6a18: LCALL 0x0828
+CODE:6a1b-6a21: PUSH 0x00/0x01/0x02/0x03
+CODE:6a23: MOV DPTR,#0x3e81
+CODE:6a26: LCALL 0x080c
+CODE:6a29: LCALL 0x0016          <-- the lead
+CODE:6a2c-6a32: POP 0x03/0x02/0x01/0x00
+CODE:6a34: LCALL 0x061d
+CODE:6a37: MOV DPTR,#0x3e89
+CODE:6a3a: LCALL 0x0892
+```
+
+`get_xrefs_to(0x0016)` confirms this `LCALL 0x0016` is a real,
+Ghidra-recognized reference (`From CODE:6a29 ... [UNCONDITIONAL_CALL]`)
+— not a mis-decode. And `CODE:0x0016` is *inside* the 3-byte operand of
+the `LJMP 0x0eb2` at `CODE:0x0015`, which is itself only reached by
+fallthrough from the `RET` at `CODE:0x0012` (a dead path at boot) —
+exactly the kind of overlapping, byte-level-reinterpreted entry point
+Round 64 already flagged this compiler's output as tolerating. Hand-
+decoding the bytes starting at `0x0016` (`INC R6; CPL 0x90; ADDC A,R6;
+MOVC A,@A+DPTR; LCALL 0x0892; ...`) runs straight into the same
+territory as the checksum pass's own entry at `CODE:0x0018` two bytes
+later, strongly suggesting `0x0016` is a second, narrower entry point
+into the *same* `bootloader_bank_crosses_checksum_pass` logic, called
+once more (for a different bank pair) from `verify_payload_checksum_
+then_boot_kernel`'s own chain right before it boots the kernel.
+
+**Not claimed as fully resolved**: Ghidra itself won't commit to this
+reading yet — `create_function(0x0016)` fails ("Unable to create
+function"), and `get_assembly_context` reports "No instruction at
+address" for `0x0016`, because the conflicting `LJMP` instruction at
+`0x0015` already claims those bytes and nothing this round cleared it
+to let Ghidra redefine the overlap. So the decode above is hand-done
+(cross-checked instruction-by-instruction, same care as Round 64, but
+hand-done all the same — this project has gotten manual 8051 decoding
+wrong before). The xref itself (`CODE:6a29 -> CODE:0x0016`,
+`UNCONDITIONAL_CALL`) is solid and Ghidra-confirmed; the *contents* at
+the destination are not yet. Left here rather than forced further:
+the clean next step is to clear the `LJMP` at `0x0015` in a dedicated
+round and let Ghidra redisassemble `0x0016` on its own terms, rather
+than keep hand-decoding over a tool limitation.
+
 ## Reproducing this
 
 ```powershell
