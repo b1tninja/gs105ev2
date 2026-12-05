@@ -4905,6 +4905,36 @@ for a future round, not attempted here. The Timer-0 ISR half of Round
 from the ISR's own real `PUSH`/`POP DPH`/`DPL` instructions, not
 inferred from a leftover value the way the boot-call claim was.
 
+## Round 78 — found the real console command loop; it retracts Round 69's dispatch-table guess
+
+Traced `LJMP 0x5deb` (the jump right after the `format_string_printf_
+engine` call at `CODE:0x6151`, from Round 72/73's sweep) to its target
+and decompiled it. It's the **real "SPI FLASH VIEWER" console command
+loop** — and it's nothing like a data-driven dispatch table. It reads
+one input byte and matches it with a plain, literal sequence of
+character compares: `'e'`/`'ev'` (erase/+verify), `'w'`/`'r'`
+(write/read with address args), `'h'` (print header), `'c'`/`'cb'`
+(check runtime kernel/+boot), `'v'` (verbose), `'m'` (print menu,
+recurses into itself), `'b'` (reboot), `'q'` (quit) — matching the menu
+text at `CODE:0x61f7` exactly, command for command. On no match it
+reprints the menu and recurses. Renamed `console_main_loop_plain_char_
+compare_dispatch` (`CODE:0x5deb`).
+
+**This retracts Round 69's hypothesis** (always flagged there as
+unconfirmed, never claimed as resolved) that the Timer-0 ISR's call
+into `table_dispatch_call_matching_record` is how console commands get
+matched to their handlers. It isn't — this plain compare chain is, and
+there's nothing data-driven about it anywhere in this loop. So the
+question of what that ISR branch's `DPTR`-dependent dispatch is
+actually *for* is back open, and now looks more likely to be genuinely
+unreached code: nothing anywhere in the file ever writes the branch-
+selector bit the ISR tests (checked directly in Round 75 — no `SETB`/
+`CLR`/plain `MOV` touches it). Updated the plate comments on both
+`CODE:0x5deb` (the new find) and `CODE:0x0deb` (the ISR, to remove the
+retracted console-dispatch framing) to reflect this. The dispatch
+*mechanism* itself (Round 66/75/77) is unaffected — this round only
+narrows what actually calls it.
+
 ## Reproducing this
 
 ```powershell
