@@ -4742,6 +4742,30 @@ still-unresolved console-command dispatch table (Round 69/70's open
 thread on the Timer-0 ISR's table contents). Not confirmed as the same
 mechanism — left as a lead, not claimed.
 
+## Round 74 — the Round 71/72 method, scripted and committed
+
+Turned the manual `run_script_inline` snippets from Round 71/72 into
+two reusable, checked-in Ghidra scripts (`tools/ghidra_scripts/`, with
+a short `README.md`):
+
+- `FindOrphanedFlowTargets.java` — the Round 72 scanner, cleaned up:
+  walk every disassembled instruction's real call/jump targets, flag
+  any with no instruction defined there.
+- `ClearAndRedisassemble.java` — the Round 71/72 fix, generalized:
+  clear a given range, redisassemble from a target address inside it,
+  print what landed. Prompts for the range and target rather than
+  hardcoding one address, so it's reusable on the next hit.
+
+Deliberately scoped as plain scripts, not a Ghidra Analyzer extension
+— the heuristics here (this toolchain's specific overlapping-entry
+trick, the fixed-INTMEM-global calling convention) are specific to
+this one firmware and toolchain, not general enough to justify a
+Gradle-built, installed extension. Neither script tries to
+automatically tell a genuine overlap apart from an ordinary
+not-yet-disassembled gap — that judgment (does the decoded result look
+like real code or garbage) stays manual, same as every other finding
+in this project.
+
 ## Reproducing this
 
 ```powershell
