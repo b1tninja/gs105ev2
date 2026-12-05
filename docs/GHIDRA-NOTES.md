@@ -5061,6 +5061,59 @@ angles (Round 77's printf trace, Round 80's UART-driver trace, this
 round's readline-loop check) and none produce a determinable value
 without a substantially larger undertaking.
 
+## Round 83 — scripting two standing lessons, and fixing a gap Round 64's own finding left behind
+
+Two new 8051-family-specific scripts (`tools/ghidra_scripts/`), each
+automating a lesson this project learned the hard way, by hand, more
+than once -- and each validated against this project's own history
+while building it, not just compiled and hoped for:
+
+- **`BankSelectDispatchScanner.java`** -- scans for the "select a
+  bank, do real work, switch back" pattern this project spent Rounds
+  8-64 searching for. Pointed at this binary, it initially found
+  **nothing** -- not a script bug: `get_assembly_context` on
+  `CODE:0x0029` (the `PUSH 0x96` at the heart of Round 64's own
+  founding discovery) returned `"No instruction at address"`. Round
+  64's single most important finding had been narrated from raw bytes
+  and decompiler hints and **never actually disassembled and
+  committed** in this session's Ghidra database. Fixed it directly
+  (`disassemble_bytes(0x0018, 200)`, saved) -- confirmed via
+  `get_assembly_context`: `PUSH 0x96` at `0x0029`, `MOV 0x96,#0x3` at
+  `0x002b`, `POP 0x96` at `0x00e3`, exactly as documented. Re-ran the
+  scanner: one candidate, that exact sequence. Also had to abandon a
+  per-`Function`-body version of the scanner first -- it produced a
+  false negative on this same binary, because `bootloader_bank_
+  crosses_checksum_pass`'s Ghidra-recognized body is 6 bytes long (the
+  same chronic truncation this whole project kept hitting), nowhere
+  near the real pattern 100+ bytes further in the same straight-line
+  routine. The shipped version scans the whole instruction stream
+  linearly instead, using `RET`/`RETI` as the "end of routine"
+  boundary -- a property of the bytes, not of Ghidra's analysis.
+
+- **`FarPointerMirageChecker.java`** -- automates the standing "far-
+  pointer mirage" rule (caught by hand at least five times: Rounds 22,
+  25, 29, 61, and this project's own Round 75/77 mistake). Run against
+  this binary: 285 calls scanned, 42 flagged. Checked the pattern of
+  what got flagged rather than trusting the count alone: every one is
+  a call into a function this project already named and documented as
+  exactly this -- `tiny_store_a_at_r0`, `format_string_printf_engine`,
+  and the other tiny stubs Round 64 itself described as "called with
+  the same fabricated-multi-argument decoration this project has
+  learned to distrust everywhere." The tool's output matches this
+  project's own prior, independently-reached conclusions call for
+  call, not a plausible-looking guess.
+
+Both scripts compiled clean against Ghidra 12.0.4's real API (checked
+against the NSA/Ghidra source tree directly, not guessed from memory)
+before ever being run. A sibling, architecture-generic version of the
+orphaned-flow-target idea (Round 72's scanner, packaged as a real
+always-on auto-analyzer rather than a manually-invoked script) now
+also exists as its own published project,
+[`ghidra-orphaned-flow-analyzer`](https://github.com/b1tninja/ghidra-orphaned-flow-analyzer)
+-- kept separate from here deliberately, since that part of the
+technique has nothing 8051- or GS105Ev2-specific about it, while these
+two scripts very much do.
+
 ## Reproducing this
 
 ```powershell
