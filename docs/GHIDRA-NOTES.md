@@ -5192,6 +5192,70 @@ the `PUSH`/`MOV` pair had been checked, not the complete triple with a
 real `POP` closing it). Two-for-two on both binaries, no false
 positives, no manual disassembly needed first.
 
+## Round 86 — researching and building toward a Keil C51 Function ID database; the build works, the live query doesn't yet
+
+Prompted by confirming (previous round) that this firmware is
+specifically Keil C51, not generic 8051: researched whether that
+toolchain identification itself points at a concrete improvement.
+Web research on Keil's own documentation and forums confirmed Keil
+C51's standard runtime library ships dozens of small helper routines
+all named `?C?...` (e.g. `?C?LSTKXDATA`), close to byte-identical
+across any firmware built with the toolchain -- and turned up no
+existing Ghidra tooling for recognizing them (one lead, a linked
+GitHub issue on Keil C51 library functions, was unreachable from this
+session to read directly). This project's own notes already named the
+exact gap worth filling: "there's no Function ID/BinDiff-style
+database for this 8051 + Keil C51 target" (Round 12).
+
+Ghidra has a real, built-in mechanism for exactly this: FunctionID
+(FID) databases. Read the actual `FunctionID` module source
+(`ghidra.feature.fid.*`) directly rather than guess at the API, and
+built one from this project's own 12 non-default-named functions in
+`GS105Ev2_loader_V1.4.0.5.bin`.
+
+**Two genuine traps in Ghidra's own FID code, found and worked
+around, not design decisions of this project's:**
+
+1. `FidDB.saveRawDatabaseFile()` throws `AssertException: Can't save
+   during transaction` if called on a `FidDB` still mid-ingest (the
+   state `FidService.createNewLibraryFromPrograms` leaves it in). The
+   real save call is `FidDB.saveDatabase(comment, monitor)`, which
+   ends the ingest's open transaction, saves, and reopens a fresh one
+   -- not obvious from the populate API alone, only from reading
+   `FidDB.java`'s own doc comment directly.
+2. `FidFile.canProcessLanguage()` consults a lazily-cached
+   `supportedLanguages` set that is **only** populated as a side
+   effect of a prior `getFidDB(...)` call on that exact `FidFile`
+   object -- a freshly-constructed `FidFile` (e.g. after `addUserFidFile`
+   in a new script run) silently reports "doesn't support this
+   language" even when the database on disk plainly does, because
+   nothing has triggered the cache fill yet.
+
+Fixed #1 directly -- confirmed the database is **correctly built and
+persisted**: `FidDB.getAllLibraries()` returns the library, with the
+right `LanguageID` (`8051:BE:16:default`), after a full close and
+reopen of the file (not just the in-memory handle). Saved as
+`tools/fid/keil_c51_gs105ev2_loader.fidb` (2390 bytes, 1 library, 12
+functions).
+
+**Not fixed: the live query still doesn't work.** Forcing the
+`supportedLanguages` cache to populate first (an explicit `getFidDB
+(false)` call before checking) did not resolve trap #2 as expected --
+`canProcessLanguage` still returns `false` afterward, and
+`FidService.processProgram` correspondingly returns zero results
+against both the loader and its `-VB` sibling. This is a genuinely
+separate, deeper issue from the two traps above, not isolated in this
+session. Stopped here rather than keep guessing at Ghidra-internal
+behavior black-box, from a session with no debugger attached to
+Ghidra itself -- see `tools/fid/README.md` for the precise state and
+what's left.
+
+**Net assessment**: real research (confirmed the Keil-library-routine
+angle, confirmed no prior Ghidra tooling exists for it), a real
+correctly-built artifact, two real upstream traps identified and
+documented with exact fixes -- but not yet a working capability. Worth
+revisiting, not worth claiming done.
+
 ## Reproducing this
 
 ```powershell
