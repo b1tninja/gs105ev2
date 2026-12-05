@@ -4618,20 +4618,36 @@ into the *same* `bootloader_bank_crosses_checksum_pass` logic, called
 once more (for a different bank pair) from `verify_payload_checksum_
 then_boot_kernel`'s own chain right before it boots the kernel.
 
-**Not claimed as fully resolved**: Ghidra itself won't commit to this
-reading yet — `create_function(0x0016)` fails ("Unable to create
-function"), and `get_assembly_context` reports "No instruction at
-address" for `0x0016`, because the conflicting `LJMP` instruction at
-`0x0015` already claims those bytes and nothing this round cleared it
-to let Ghidra redefine the overlap. So the decode above is hand-done
-(cross-checked instruction-by-instruction, same care as Round 64, but
-hand-done all the same — this project has gotten manual 8051 decoding
-wrong before). The xref itself (`CODE:6a29 -> CODE:0x0016`,
-`UNCONDITIONAL_CALL`) is solid and Ghidra-confirmed; the *contents* at
-the destination are not yet. Left here rather than forced further:
-the clean next step is to clear the `LJMP` at `0x0015` in a dedicated
-round and let Ghidra redisassemble `0x0016` on its own terms, rather
-than keep hand-decoding over a tool limitation.
+**Not claimed as fully resolved** (at the time this was written):
+Ghidra itself wouldn't commit to this reading yet — `create_function
+(0x0016)` failed ("Unable to create function"), and
+`get_assembly_context` reported "No instruction at address" for
+`0x0016`, because the conflicting `LJMP` instruction at `0x0015`
+already claimed those bytes and nothing had cleared it to let Ghidra
+redefine the overlap. So the decode above was hand-done (cross-checked
+instruction-by-instruction, same care as Round 64, but hand-done all
+the same — this project has gotten manual 8051 decoding wrong before).
+The xref itself (`CODE:6a29 -> CODE:0x0016`, `UNCONDITIONAL_CALL`) was
+solid and Ghidra-confirmed; the *contents* at the destination were
+not yet.
+
+**Confirmed the same round**: cleared the dead-path `LJMP 0x0eb2` at
+`CODE:0x0015` (via `run_script_inline`, `clearListing` + `disassemble`
+— reachable only by fallthrough from the `RET` at `CODE:0x0012`, never
+executed) and let Ghidra redisassemble `CODE:0x0016` on its own. It
+now agrees with the hand-decode byte for byte: `INC R6` / `CPL 0x90`
+(toggles `P1.0`) / `ADDC A,R6` / `MOVC A,@A+DPTR` / `LCALL 0x0892`
+(`tiny_store_a_at_r0`), falling through into `bootloader_bank_crosses_
+checksum_pass`'s own territory and reaching the `RET` at `CODE:0x00eb`
+— inside that function's already-documented body. Created and named
+the function (`checksum_pass_alt_entry_toggles_p1_0_then_movc_byte`,
+`CODE:0x0016`), with a plate comment recording the confirmation.
+**This closes the "checksum pass's own caller" dead end** first logged
+in Round 65 and retried unsuccessfully in Round 69: the real caller is
+`boot_kernel_fallthrough_calls_checksum_pass_again` (`CODE:0x6a15`,
+renamed this round), which `LCALL`s this second, narrower entry point
+into the same checksum logic for another bank pair, immediately before
+`verify_payload_checksum_then_boot_kernel` boots the kernel.
 
 ## Reproducing this
 
