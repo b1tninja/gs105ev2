@@ -1,4 +1,6 @@
-// 8051-family-specific, NOT generic: scans for the "select a bank, do real
+// Chip/vendor-specific, not generic 8051 and not quite Keil-C51-specific
+// either (contrast FarPointerMirageChecker.java, which really is tied to
+// Keil's calling convention): scans for the "select a bank, do real
 // work, switch back" pattern -- PUSH <bank-select SFR>; MOV <SFR>,#imm;
 // ... ; POP <bank-select SFR> -- that this project spent 60+ rounds
 // looking for by hand in the application firmware before finding it in the
@@ -9,9 +11,17 @@
 // would have shown Round 64's finding directly instead of taking 63 rounds
 // of elimination to get there.
 //
-// Defaults to SFR 0x96 (this GS105Ev2 switch family's bank-select
-// register), but takes any SFR address, since other NETGEAR switch
-// firmware on a related 8051 variant would plausibly use a different one.
+// The SFR address (0x96) is this specific chip's bank-select register,
+// not an 8051-architecture constant -- a different chip in this NETGEAR
+// switch family, or a different vendor's banked 8051, would plausibly
+// wire bank selection to a different SFR, hence the configurable prompt.
+// The PUSH/MOV/POP *shape* itself is just a natural save-switch-restore
+// idiom any compiler targeting a banked SFR like this would likely
+// produce (Keil's own inter-bank-call linker glue uses exactly this
+// shape, per GHIDRA-NOTES.md's "auto-generated inter-bank call glue"
+// finding) -- but unlike FarPointerMirageChecker's heuristic, this one
+// isn't specifically betting on Keil's calling convention, just on this
+// chip's SFR and a generic save/select/restore pattern.
 //
 // Scans RAW BYTES in every initialized CODE-space memory block directly
 // (PUSH direct = 0xC0, MOV direct,#imm = 0x75, POP direct = 0xD0, matching

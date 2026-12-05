@@ -1,10 +1,23 @@
-// 8051-family-specific, NOT generic: automates this project's single most
-// repeated lesson -- "the MOV R3/R2/R1 far-pointer-loading idiom often
-// doesn't mean what it naively looks like; verify the callee's own entry
-// instructions before trusting it." Caught by hand at least five times
-// this project (Rounds 22, 25, 29, 61, 75/77 -- the last one on this
-// project's OWN output, not just the firmware's), each time costing a
-// round of manual disassembly to catch.
+// Keil C51-specific, NOT generic 8051: automates this project's single
+// most repeated lesson -- "the MOV R3/R2/R1 far-pointer-loading idiom
+// often doesn't mean what it naively looks like; verify the callee's own
+// entry instructions before trusting it." Caught by hand at least five
+// times this project (Rounds 22, 25, 29, 61, 75/77 -- the last one on
+// this project's OWN output, not just the firmware's), each time costing
+// a round of manual disassembly to catch.
+//
+// Specifically Keil's, not 8051-the-ISA's: this only means anything
+// because Keil C51's classic SMALL/non-reentrant calling convention
+// passes a generic far pointer as three bytes in R3:R2:R1 (R3 the
+// memory-type/bank tag, R2:R1 the 16-bit offset -- confirmed in this
+// project against Keil's own documented L51 banked-linker trampoline
+// shape, GHIDRA-NOTES.md around "auto-generated inter-bank call glue"),
+// and because that convention's non-reentrant, fixed-storage-location
+// parameter passing is exactly what produces the "looks like a real
+// argument, isn't" decompiler mirages this project keeps re-discovering.
+// A different 8051 toolchain (SDCC, IAR, Raisonance, hand-written
+// assembly) uses a different calling convention entirely, and this
+// heuristic would likely be noise, not signal, against its output.
 //
 // For every LCALL/ACALL whose immediately preceding instructions set R3,
 // R2 and/or R1 to literal immediates (the idiom), this checks whether the
