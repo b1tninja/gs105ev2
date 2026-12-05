@@ -4958,6 +4958,42 @@ image still isn't linearly disassembled), not a result — the "is this
 branch dead code" question stays exactly as open as Round 78 left it,
 neither confirmed nor ruled out this round.
 
+## Round 80 — tracing the boot call's `DPTR` leads into UART driver internals, not the dispatcher; scoped out on purpose
+
+Picked up Round 77's open thread: trace `format_string_printf_engine`'s
+own `DPTR` exit state after printing `"RunTime Kernel Starting...."`,
+to see whether the boot call's table address is recoverable after all.
+Followed it through real disassembly, not decompiled guesses, at each
+step:
+
+- `format_string_printf_engine`'s prologue (`CODE:0x507d`) sets `DPTR`
+  to a **fixed constant**, `0x430b` — not derived from the caller's
+  `R3:R2:R1` at all, contrary to what Round 75/77 assumed.
+- Its character-fetch call, `FUN_CODE_5021` (`CODE:0x5021`), *also*
+  loads `DPTR` from a fixed constant (`0x430b` or `0x430e`, by a bit
+  test) every time it's called — not advancing through a caller-
+  supplied string at all.
+- That function then calls `FUN_CODE_0ac7` (`MOVX @R0,A` — an
+  `R0`-indirect XDATA write, a completely different addressing mode)
+  and tail-jumps (`LJMP`, not `LCALL`) into `FUN_CODE_04aa`, which
+  reads a chip-specific SFR (`DAT_SFR_bb`, `0xBB` — not a standard core
+  8051 register, almost certainly this chip's own UART status/data
+  register) and resolves to a ready/busy-style bit test, not a
+  character return.
+
+**Stopping here on purpose.** This isn't the dispatcher anymore — it's
+this chip's own UART driver internals (indirect `R0`-addressed XDATA,
+a chip-specific SFR, several more `INTMEM` flag bits), a real and
+separate sub-investigation in its own right, not a short detour on the
+way back to `table_dispatch_call_matching_record`. Continuing down it
+risks conflating two different mysteries under one "the dispatcher"
+heading. **Net position, unchanged from Round 77 but now scoped
+precisely**: the boot call's table address is not recoverable without
+first reverse-engineering this UART driver, which is out of scope for
+this thread; if that driver work happens for its own reasons in a
+future round, the dispatcher's boot-call `DPTR` value would be a
+natural side benefit, not the other way around.
+
 ## Reproducing this
 
 ```powershell
