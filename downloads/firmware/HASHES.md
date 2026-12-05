@@ -45,5 +45,25 @@ Get-FileHash .\GS105Ev2_V1.6.0.25.zip -Algorithm SHA256
 Other `1.6.0.X` version numbers were checked and do not exist on
 NETGEAR's server (HTTP 403, not 404 — the bucket returns 403 for an
 absent key): `1`, `2`, `5`, `7`, `8`, `9`, `12`, `13`, `14`, `16`-`20`,
-`22`, `23`, `26`+. This project has not checked for a `1.5.0.X` or
-`1.7.0.X` series.
+`22`, `23`, `26`+. This project has not checked for a `1.7.0.X` series.
+
+`1.5.0.4` (containing both bootloader variants — the artifact
+`GHIDRA-NOTES.md` Rounds 64-75 analyze) fetched 2026-12-04 with
+`tools/fetch_firmware.py GS105Ev2_V1.5.0.4.zip` — a plain HTTP GET with
+a descriptive, non-browser-impersonating User-Agent, no retries, no
+header spoofing. **It returned HTTP 200 immediately.** This corrects
+`GHIDRA-NOTES.md` Round 63's "CloudFront block" framing: that failure
+was specific to whatever the first `curl` attempt actually sent (no
+`User-Agent` at all, most likely — not something this project re-
+checked at the time), not a general bot-wall on this file. NETGEAR's
+own CDN has never required browser impersonation to serve this
+version; the only genuine access wall this project hit was archive.org
+rate-limiting an already-flagged datacenter IP range (still correctly
+not routed around).
+
+```
+d725bcb2037c77de3023519b55bf7ea79590d52897d497a9d572c5c1890e17a0  GS105Ev2_V1.5.0.4.zip
+16568f9a3bdfd7260b094c027129bfea87f1f50dbf1b255c291f05c46affd715  GS105Ev2_V1.5.0.4.bin
+1eee39f15d7a13e89f37a8a055f5147491b8194d513815604d53c171d513ed3e  GS105Ev2_loader_V1.4.0.5.bin
+9ed643201b8d20cfc8a965a11835343be0720f19954f3461ecbc62c5a07bd9f3  GS105Ev2_loader_V1.4.0.5-VB.bin
+```

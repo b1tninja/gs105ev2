@@ -4230,6 +4230,23 @@ automated-client block) and checking its contents for a loader file,
 or logging into the live switch's own GUI directly to read the
 required-bootloader-version string it displays.
 
+**Correction, added later (Round 76)**: the "real CloudFront block"
+framing above doesn't hold up. Re-fetched this exact URL with a plain
+script (`tools/fetch_firmware.py`) sending an honest, descriptive,
+non-browser `User-Agent` — no impersonation, no retry-with-different-
+headers trick — and it returned `HTTP 200` immediately, first try (see
+`downloads/firmware/HASHES.md`). Whatever the original `curl` attempt
+hit, it wasn't a standing bot-wall on this file: NETGEAR's CDN serves
+it to any client that sends *some* reasonable `User-Agent` at all, and
+the original attempt most likely sent none. The refusal to spoof a
+*browser-impersonating* `User-Agent` specifically to defeat an active
+WAF challenge was and remains the right call in general — but this
+particular file never required that, and the block should have been
+re-diagnosed (what did the first request actually send?) before being
+written up as a structural wall. Left both versions of this round
+visible rather than editing the original away, same as every other
+correction in this project.
+
 ## Round 64 — the bootloader, obtained by hand, is the mechanism this project searched 64 rounds for
 
 The user downloaded `GS105Ev2_V1.5.0.4.zip` manually (in a real

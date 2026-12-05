@@ -13,6 +13,7 @@ Device: [`docs/GS105Ev2.md`](../../docs/GS105Ev2.md).
 | --- | --- | --- | --- |
 | 1.6.0.25 (current, 2026-07-02) | `GS105Ev2_V1.6.0.25.zip` | https://www.downloads.netgear.com/files/GDC/GS105EV2/GS105Ev2_V1.6.0.25.zip | Fixes management VLAN ID corruption on config restore. No other changes. |
 | 1.6.0.4 (2019, prior, kept for comparison) | `GS105Ev2_V1.6.0.4.zip` | https://www.downloads.netgear.com/files/GDC/GS105EV2/GS105Ev2_V1.6.0.4.zip | Web GUI title fix; security fixes for PSV-2018-0538, PSV-2018-0542, PSV-2018-0612; ACL invalid IP/mask bugfix. |
+| 1.5.0.4 (2017, kept for the bootloader) | `GS105Ev2_V1.5.0.4.zip` | https://www.downloads.netgear.com/files/GDC/GS105EV2/GS105Ev2_V1.5.0.4.zip | The only package this project has found that bundles both bootloader variants (`GS105Ev2_loader_V1.4.0.5.bin`/`-VB.bin`) alongside the application image — see `docs/GHIDRA-NOTES.md` Rounds 64-75. Fetched directly, no bot-wall encountered (`tools/fetch_firmware.py`). |
 
 Each zip contains one `.bin` image and one `*_Release_Notes.html`.
 
