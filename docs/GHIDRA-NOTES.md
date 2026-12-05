@@ -5033,6 +5033,34 @@ Updated the plate comments on `CODE:0x04aa` and the ISR (`CODE:0x0deb`)
 to record the correction; the Round 78/79 prose above is left as-is,
 same as every other retracted lead in this project.
 
+## Round 82 — named the console's readline loop; confirms the `DPTR` thread is a real dead end, not just an unattempted one
+
+Checked whether `console_main_loop_plain_char_compare_dispatch`'s own
+blocking-read primitive parks `DPTR` at one fixed address before
+idling — which would hand Round 77/80's open `DPTR` question a clean
+answer for free, since the Timer-0 ISR preserves whatever `DPTR` the
+interrupted mainline code held. Found and decompiled that primitive
+(`CODE:0x0c2e`, called as `FUN_CODE_0c2e(4,0x3e,1)`): it's the
+console's **readline/line-editor** — reads characters through
+`byte_compare_writes_isr_dispatch_flag_bit0` in a loop, specifically
+checks for backspace (`0x08`), and on backspace prints the classic
+`" \b"` erase sequence while tracking the buffer position in
+`DAT_EXTMEM_3e7d`/`0x3e7e`. Renamed `console_readline_with_backspace_
+editing`.
+
+It does **not** give a clean single `DPTR` value: `DPTR` is used
+transiently per-`MOVX`-access against several different XDATA scratch
+addresses (`0x3e78`-`0x3e7e`) throughout the loop, not parked at one
+fixed address before any blocking point. So this confirms — rather
+than just assumes — that Round 80's decision to scope the `DPTR`
+thread out as "a real UART/console-internals project, not a dispatcher
+one" was the right call: even the most promising remaining angle for a
+free answer doesn't produce one. Treating this thread as closed for
+now, distinct from "unresolved" — it's been checked from multiple
+angles (Round 77's printf trace, Round 80's UART-driver trace, this
+round's readline-loop check) and none produce a determinable value
+without a substantially larger undertaking.
+
 ## Reproducing this
 
 ```powershell
