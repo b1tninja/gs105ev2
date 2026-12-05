@@ -5114,6 +5114,16 @@ also exists as its own published project,
 technique has nothing 8051- or GS105Ev2-specific about it, while these
 two scripts very much do.
 
+**Checked the one `FarPointerMirageChecker` hit that wasn't already a
+known stub**: `CODE:0x52be` (reached from `CODE:0x5258`, `R3` alone).
+Real, substantial printf-engine-family code -- field-width padding,
+a sign character, hex-prefix logic -- almost certainly called from
+`FUN_CODE_5275`'s `%`-specifier handling given its address proximity
+to the Round 71 overlapping-entry find. Renamed `printf_number_pad_
+and_sign_helper_PARTIAL` and left there: confirms the new tool surfaces
+genuine leads, not just noise, but fully understanding it is real
+printf-internals work, which stays out of scope per Round 80.
+
 ## Reproducing this
 
 ```powershell
