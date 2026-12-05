@@ -5256,6 +5256,105 @@ correctly-built artifact, two real upstream traps identified and
 documented with exact fixes -- but not yet a working capability. Worth
 revisiting, not worth claiming done.
 
+## Round 87 — Keil C51 primary-source research, and rebuilding the mirage checker on the real documented table
+
+Pushed back on Round 86's own method (fairly) -- too much of it was
+trial-and-error against Ghidra's internal API rather than finding the
+actual authoritative source. Two corrections, both done properly this
+round:
+
+**Ghidra's own FID calling pattern.** Read, rather than guessed at,
+Ghidra's own real callers: `CreateMultipleLibraries.java` (the bundled
+headless-populate script) and `ApplyFidEntriesCommand.applyTo()` (what
+the real `FidAnalyzer` actually runs). Both confirmed, byte-for-byte,
+that Round 86's calling sequence was already correct --
+`getFidDB(true)` -> `createNewLibraryFromPrograms` -> `saveDatabase()`
+-> `close()` for building, and `new FidService()` ->
+`canProcess(language)` -> `openFidQueryService()` ->
+`processProgram()` for querying. So the remaining `canProcess` ==
+`false` mystery from Round 86 is not an API-misuse bug on this
+project's part (now confirmed against ground truth) -- it's something
+about this specific execution environment, still open, not reopened
+further this round.
+
+**Keil C51 itself.** Found and read ARM's own current, official,
+versioned Cx51/BL51 User's Guides directly
+(`support.arm.com/documentation/101655/0961/...`, v9.61, confirmed
+live 2026-12-05) rather than relying on search-result snippets or
+memory. Quoted directly, not paraphrased:
+
+- **Generic pointers** ("Language Extensions > Pointers > Generic
+  Pointers"): *"Generic pointers are always stored using three bytes.
+  The first byte is the memory type, the second is the high-order byte
+  of the offset, and the third is the low-order byte of the offset."*
+  The documented memory-type byte values for *ordinary* (non-banked)
+  pointers: `data`/`idata` = `0x00`, `xdata` = `0x01`, `code` = `0xFF`.
+  This is a **real, documented divergence** from what this project
+  found empirically in this firmware's banked code
+  (`bank_read_far_byte`'s `(R3-1)&0x3F` formula, Round 10/84) -- not a
+  misreading on this project's part: this firmware's *banked* code
+  pointers use a different, bank-number-encoding convention than the
+  plain `0xFF` the Guide documents for the default, non-banked case.
+  Worth being precise about which one applies where.
+- **Register-passed parameters** ("Advanced Programming > Interfacing
+  C to Assembler > Function Parameters > Passing in Registers"):
+  *"C functions may pass parameters in registers and fixed memory
+  locations. A maximum of 3 parameters may be passed in registers. All
+  other parameters are passed using fixed memory locations."* -- and
+  the exact register groups, by argument type and position:
+
+  | Arg# | char / 1-byte ptr | int / 2-byte ptr | long / float | generic ptr |
+  |---|---|---|---|---|
+  | 1 | R7 | R6:R7 (MSB R6) | R4-R7 | R1:R2:R3 (tag in R3, MSB R2, LSB R1) |
+  | 2 | R5 | R4:R5 (MSB R4) | R4-R7 | R1:R2:R3 |
+  | 3 | R3 | R2:R3 (MSB R2) | (n/a) | R1:R2:R3 |
+
+  The critical detail for this project's own standing "far-pointer
+  mirage" rule: **a generic pointer always uses R1:R2:R3 regardless of
+  argument position** -- unlike every other type, whose registers
+  shift with position. This is the authoritative explanation for why
+  so many calls in this firmware set up what looks like a far-pointer
+  (R3/R2/R1 loaded) and the callee doesn't consume it as one: the
+  callee's *real* parameter type often isn't a generic pointer at all
+  (it may be a plain `char` or `int`, which belong in entirely
+  different registers like `R7` or `R6:R7`), so the superficial
+  R3/R2/R1 setup was never a generic pointer in the first place.
+- **Fixed-memory fallback** ("...Function Parameters > Passing in
+  Memory"): *"Parameters passed to assembly routines in fixed memory
+  locations use segments named `?function_name?BYTE` and
+  `?function_name?BIT`... **All parameters are assigned space in these
+  segments even if they are passed using registers.**"* This is the
+  precise, sourced explanation for this project's "fixed INTMEM
+  globals" / non-reentrant calling-convention findings (Rounds 65-77
+  and others): every function gets its own uniquely-named fixed
+  parameter segment, always, whether or not the same values are *also*
+  passed via registers for speed -- exactly the kind of thing Ghidra's
+  decompiler has been fabricating confusing extra parameters from
+  throughout this project.
+- **BL51 code banking** ("BL51 User's Guide > Code Banking > Theory of
+  Operation"): confirms this project's own "Common Area" terminology
+  is literally Keil's own term, not an invented one -- *"That problem
+  is solved by the linker and requires an area of code space that is
+  common to all code banks. This Common Area contains all the code
+  that is required to switch from one code bank to another... This is
+  known as the inter-bank call table."* Also confirms indirectly-called
+  functions get an automatic inter-bank table entry by default (*"By
+  default the linker creates an inter-bank table entry for
+  indirectly-accessed functions"*) -- matching this project's own
+  29-stub trampoline find (Round 10) exactly.
+
+**Applied directly**: rewrote `FarPointerMirageChecker.java` to check
+all six documented register groups above (not just R1:R2:R3 as the
+Round 83 version did), deduplicating a call that matches more than one
+group so a single real finding isn't reported 2-3 times over as its
+own subsets (verified: an un-deduplicated first pass produced 196
+flags on this binary, almost entirely redundant restatements of the
+same ~84 real findings; the deduplicated version reports exactly those
+84, confirmed by running both side by side). This both broadens the
+check (catching mirages on `char`/`int`/`long` arguments too, not just
+generic pointers) and grounds every one of its register groups in the
+Guide's own table rather than this project's own prior inference.
+
 ## Reproducing this
 
 ```powershell
