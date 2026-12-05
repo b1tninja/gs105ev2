@@ -4704,6 +4704,44 @@ conflict can't retroactively fix others, and it is the direct,
 cheap way this project now has to find more instances of the Round 71
 trick (or rule out that there are more) instead of relying on luck.
 
+## Round 73 — the Round 72 lead at CODE:0x6157 is a console number parser, no static caller, real but not fully resolved
+
+Followed up on Round 72's open lead (`CODE:0x6157`, the `JB 0x20/0x30`
+chain right after a `format_string_printf_engine` call). `create_function`
+only grabbed a tiny `0x6157`-`0x618e` stub (same truncation pattern as
+`0x0018`/`0x6a00`), but `decompile_function`'s control-flow following
+shows real logic continuing to at least `CODE:0x67b1` — a genuinely
+large function. `get_xrefs_to(0x6157)` returns **no references at
+all** — this function has no static caller, the same signature this
+project has learned (Round 29/30/43/44 etc.) marks real, live code
+reached only through a mechanism static analysis can't see, never a
+sign of dead code.
+
+The decompile is heavily corrupted by the familiar bit-addressing/
+parameter-mangling artifact (ten fabricated `param_1`-`param_10`
+arguments, `_4_0`/`_6_0`-style bitfield reads) — not safe to narrate in
+detail. But one tail block (`code_c0x661a` onward) is unambiguous:
+skip leading spaces, check for a `+`/`-` sign, check for a `0x`/`0X`
+prefix, parse successive hex-or-decimal digit characters (`ch - '0'`,
+with the standard `A`-`F` adjustment via `-0x37`) — a textbook
+parse-integer-literal routine. Almost certainly the console's
+numeric-argument parser, for commands like `r`/`e`/`c` that take a hex
+address or length. Renamed conservatively:
+`console_number_parser_and_indirect_dispatch_PARTIAL` (`CODE:0x6157`)
+— the `PARTIAL` suffix is deliberate, matching this project's standing
+practice of naming only what's confirmed.
+
+**A real, not-yet-confirmed connection worth flagging**: this function
+also contains several of its own `(*(code *)(param_2 + offset))()`
+calls, flagged with the same `"Could not recover jumptable... Too many
+branches"` signature `table_dispatch_call_matching_record` has (Round
+66). So it both lacks a static caller *and* dispatches indirectly
+itself — consistent with being a per-character/per-token console
+interpreter that could plausibly be reached from, or reach into, the
+still-unresolved console-command dispatch table (Round 69/70's open
+thread on the Timer-0 ISR's table contents). Not confirmed as the same
+mechanism — left as a lead, not claimed.
+
 ## Reproducing this
 
 ```powershell
